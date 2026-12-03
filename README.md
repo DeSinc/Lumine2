@@ -2,9 +2,9 @@
 
 > [!IMPORTANT]
 > **Community Fork — 12 GB+ GPU Support & One-Click Control Panel**
-> This fork extends [LumineResearch/Lumine2](https://github.com/LumineResearch/Lumine2) to run on **12 GB+ consumer NVIDIA GPUs** (Ampere RTX 3080 Ti / 3090, Ada RTX 4070+, and Blackwell) using **mixed INT8 + Group-128 W4A16-GPTQ** Triton kernels, **zero-copy pinned host `embed_tokens`** (−1.02 GB VRAM, 0% quality loss), and a **zero-setup Windows + WSL2 Web Control Panel**.
+> This fork extends [LumineResearch/Lumine2](https://github.com/LumineResearch/Lumine2) to run on **12 GB+ consumer NVIDIA GPUs** (Ampere RTX 3080 Ti / 3090, (maybe 3060 12gb too?) Ada RTX 4070+, and Blackwell) using **mixed INT8 + Group-128 W4A16-GPTQ** Triton kernels, **zero-copy pinned host `embed_tokens`** (moves to RAM instead of VRAM, frees up another 1.02 GB VRAM with no quality or speed loss it turns out) and a **zero-setup Windows + WSL2 Web Control Panel** (apparently the main repo doesn't have one??). You can set things like lower the vision resolution for more speed, etc. The model still runs fine at 360p and sees at 4.8hz average on 3080ti.
 >
-> - **Pre-Quantized 7.3 GB Weights (Hugging Face):** [DeSinc/Lumine2-EN-INT8-W4A16-GPTQ](https://huggingface.co/DeSinc/Lumine2-EN-INT8-W4A16-GPTQ) (100% Top-1/Top-5 quality gate, **~10.2 GB total VRAM** at full 32K context with BF16 KV cache)
+> - **Pre-Quantized 7.3 GB Weights (Hugging Face):** [DeSinc/Lumine2-EN-INT8-W4A16-GPTQ](https://huggingface.co/DeSinc/Lumine2-EN-INT8-W4A16-GPTQ) (100% Top-1/Top-5 quality gate, **~10.2 GB total VRAM** at full 32K context with BF16 KV cache). Due to using teacher aided training this quant should literally perform better than the main repo's own naive 8-bit quant, assuming I didn't mess something up with the rest of the quantisations.
 > - **Quantization Notebook:** [colab/Lumine2_EN_Colab_Quantize.ipynb](colab/Lumine2_EN_Colab_Quantize.ipynb)
 >
 > ### One-Click Zero-Setup Quick Start (Windows 10/11 + NVIDIA 12 GB+ GPU)
@@ -15,6 +15,7 @@
 >    ```
 > 2. Double-click **[Start-Lumine2.bat](Start-Lumine2.bat)**. On first run it automatically checks WSL2, installs the Windows Client environment (standalone Python 3.13), installs the WSL2 GPU Server environment (`server/install_ampere.sh`), and opens the **Web Control Panel** at `http://127.0.0.1:7860`.
 > 3. Click **Download Model (HF)** to fetch the 7.3 GB quantized checkpoint into `./model/`, click **Start Server**, pick your open game window (list or **Pick by Click**), and click **Start Playing**!
+> If anything messes up just submit an issue pasting in the error and what you were doing/what hardware you're running it on (amd gpu or something) and I'll check it out.
 >
 > ### Highlights Added in This Fork
 > - **12 GB+ GPU Serving (`server/start_ampere.sh`, `ampere_quant.py`):** W4A16-GPTQ MLPs + INT8 Attention/GDN/ViT/MTP/LM-Head + zero-copy pinned host `embed_tokens` + optional `REASONING_DRAFT_VOCAB=0` (−268 MB).
