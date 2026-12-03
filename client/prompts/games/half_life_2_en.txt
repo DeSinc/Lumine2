@@ -77,7 +77,6 @@ Gravity Gun quick switch: G
 Last weapon used: Q
 Weapon categories 1 to 6 (click LB to confirm selection): One Two Three Four Five Six
 Cycle weapons: wheel>0 / wheel<0
-Command squad: C
 Pause menu: Esc
 
 **Half-Life 2 gameplay loop**
