@@ -46,7 +46,7 @@ if not exist "%CLIENT_PY%" (
 REM 3. Auto-install WSL2 Server venv if missing
 if not exist "%~dp0server\.venv\pyvenv.cfg" (
     echo [Setup 3/3] Installing WSL2 GPU Server environment ^(first run only, takes a few minutes^)...
-    wsl.exe -e bash -lc "cd \"$(wslpath '%~dp0')\" && bash server/install_ampere.sh"
+    wsl.exe --cd "%~dp0." -e bash -lc "bash server/install_ampere.sh"
     if errorlevel 1 (
         echo.
         echo [WARNING] Server auto-install returned an error. You can retry it from the Web UI.
@@ -62,6 +62,13 @@ if exist "%CLIENT_PY%" (
     "%CLIENT_PY%" "%~dp0launcher\app.py" %*
 ) else (
     python "%~dp0launcher\app.py" %*
+)
+
+set "EXIT_CODE=%errorlevel%"
+if not "%EXIT_CODE%"=="0" (
+    echo.
+    echo [ERROR] Control Panel exited with code %EXIT_CODE%.
+    pause
 )
 
 endlocal
