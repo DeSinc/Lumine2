@@ -31,14 +31,54 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER_DIR = Path(__file__).resolve().parent
 SERVER_DIR = REPO_ROOT / "server"
 CLIENT_DIR = REPO_ROOT / "client"
-DEFAULT_MODEL_DIR = REPO_ROOT / "model"
+MODELS_DIR = REPO_ROOT / "models"
+MODEL_CATALOG: list[dict[str, str]] = [
+    {
+        "id": "w4a16",
+        "label": "W4A16 Ultra-Light (sho0501, ~6.1 GB — Default for 12–16 GB GPUs)",
+        "repo_id": "sho0501/Lumine2-EN-W4A16",
+        "dir": str(MODELS_DIR / "w4a16"),
+    },
+    {
+        "id": "int8-w4a16",
+        "label": "INT8 + W4A16-GPTQ (DeSinc, ~7.3 GB — Default for 24 GB+ / Option for 16 GB; tight on ≤12 GB)",
+        "repo_id": "DeSinc/Lumine2-EN-INT8-W4A16-GPTQ",
+        "dir": str(MODELS_DIR / "int8-w4a16"),
+    },
+]
+
+
+def _detect_gpu_vram_gb() -> float | None:
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        first = out.splitlines()[0].strip()
+        return round(float(first) / 1024.0, 1)
+    except Exception:
+        return None
+
+
+DETECTED_VRAM_GB = _detect_gpu_vram_gb()
+_RECOMMENDED_MODEL_ID = "int8-w4a16" if (DETECTED_VRAM_GB is not None and DETECTED_VRAM_GB >= 20.0) else "w4a16"
+DEFAULT_HF_MODEL_REPO = os.environ.get(
+    "LUMINE_HF_MODEL_REPO",
+    "DeSinc/Lumine2-EN-INT8-W4A16-GPTQ" if _RECOMMENDED_MODEL_ID == "int8-w4a16" else "sho0501/Lumine2-EN-W4A16",
+)
+DEFAULT_MODEL_DIR = (
+    MODELS_DIR / _RECOMMENDED_MODEL_ID
+    if (MODELS_DIR / _RECOMMENDED_MODEL_ID / "config.json").is_file() or not (REPO_ROOT / "model" / "config.json").is_file()
+    else REPO_ROOT / "model"
+)
 SERVER_PYTHON = SERVER_DIR / ".venv-windows" / "Scripts" / "python.exe"
 SERVER_CACHE_DIR = SERVER_DIR / ".install-cache-windows"
 CLIENT_PYTHON = CLIENT_DIR / ".venv" / "Scripts" / "python.exe"
 CLIENT_CONFIG_PATH = CLIENT_DIR / "config.json"
 PROMPTS_GAMES_DIR = CLIENT_DIR / "prompts" / "games"
 USER_SETTINGS_PATH = LAUNCHER_DIR / "user_settings.json"
-DEFAULT_HF_MODEL_REPO = os.environ.get("LUMINE_HF_MODEL_REPO", "DeSinc/Lumine2-EN-INT8-W4A16-GPTQ")
 
 UI_HOST = os.environ.get("LUMINE_UI_HOST", "127.0.0.1")
 UI_PORT = int(os.environ.get("LUMINE_UI_PORT", "7860"))
@@ -295,6 +335,13 @@ class LumineManager:
         shards = sorted(p.name for p in model_dir.glob("*.safetensors")) if model_dir.is_dir() else []
         server_venv = SERVER_PYTHON.is_file()
         client_venv = CLIENT_PYTHON.is_file()
+        models_info = [
+            {
+                **m,
+                "installed": (Path(m["dir"]) / "config.json").is_file(),
+            }
+            for m in MODEL_CATALOG
+        ]
         return {
             "repo_root": str(REPO_ROOT),
             "default_model_path": str(DEFAULT_MODEL_DIR),
@@ -305,6 +352,9 @@ class LumineManager:
             "client_venv_ready": client_venv,
             "start_ampere_exists": (SERVER_DIR / "install_windows.ps1").is_file(),
             "default_hf_repo": DEFAULT_HF_MODEL_REPO,
+            "recommended_model_id": _RECOMMENDED_MODEL_ID,
+            "detected_vram_gb": DETECTED_VRAM_GB,
+            "models": models_info,
         }
 
     def list_games(self) -> dict[str, Any]:

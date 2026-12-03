@@ -504,15 +504,28 @@
 
         <div class="form-grid">
           <div class="field full">
+            <label for="model-quant">Model Quantization</label>
+            <select id="model-quant">
+              <option value="w4a16" selected>W4A16 Ultra-Light (sho0501, ~6.1 GB — Default for 12–16 GB GPUs)</option>
+              <option value="int8-w4a16">INT8 + W4A16-GPTQ (DeSinc, ~7.3 GB — Default for 24 GB+ / Option for 16 GB; tight on ≤12 GB)</option>
+              <option value="custom">Custom Local Path</option>
+            </select>
+            <div class="hint" style="font-size:0.78rem;opacity:0.78;margin-top:4px;">
+              <strong>W4A16</strong> is recommended by default for <strong>12 GB &amp; 16 GB</strong> GPUs so your game has VRAM headroom.
+              <strong>INT8 + W4A16</strong> is default for <strong>24 GB+</strong> (and an optional higher-precision switch on <strong>16 GB</strong>, but leaves very little VRAM room on 12 GB or below).
+            </div>
+          </div>
+
+          <div class="field full">
             <label for="model-path">Model Path</label>
-            <input id="model-path" type="text" placeholder=".\model">
+            <input id="model-path" type="text" placeholder=".\models\w4a16">
           </div>
 
           <div class="field">
             <label for="server-profile">Launch Profile</label>
             <select id="server-profile">
-              <option value="ampere" selected>12 GB+ Quantized (start_ampere.sh)</option>
-              <option value="default">Upstream Default (start.sh)</option>
+              <option value="ampere" selected>12 GB+ Quantized (INT8 / W4A16)</option>
+              <option value="default">FP8 Default (16 GB+ Ada / Blackwell)</option>
             </select>
           </div>
 
@@ -713,8 +726,30 @@
     let initializedModelPath = false;
     let saveTimer = null;
 
+    let modelCatalog = [];
+
+    function syncQuantFromPath(pathVal) {
+      const norm = (pathVal || "").trim().toLowerCase().replace(/\//g, "\\");
+      const hit = modelCatalog.find((m) => (m.dir || "").toLowerCase().replace(/\//g, "\\") === norm);
+      $("model-quant").value = hit ? hit.id : "custom";
+    }
+
+    $("model-quant").addEventListener("change", () => {
+      const id = $("model-quant").value;
+      const entry = modelCatalog.find((m) => m.id === id);
+      if (entry && entry.dir) {
+        $("model-path").value = entry.dir;
+      }
+      scheduleSaveSettings();
+    });
+
+    $("model-path").addEventListener("input", () => {
+      syncQuantFromPath($("model-path").value);
+    });
+
     function collectFormState() {
       return {
+        model_quant: $("model-quant").value,
         model_path: $("model-path").value,
         server_profile: $("server-profile").value,
         server_mode: $("server-mode").value,
@@ -889,8 +924,17 @@
       try {
         const s = await api("/api/status");
         const env = s.env || {};
+        if (Array.isArray(env.models) && env.models.length > 0) {
+          modelCatalog = env.models;
+          for (const m of modelCatalog) {
+            const opt = $("model-quant").querySelector(`option[value="${m.id}"]`);
+            if (opt) opt.textContent = `${m.installed ? "[Installed] " : ""}${m.label}`;
+          }
+          syncQuantFromPath($("model-path").value);
+        }
         if (!initializedModelPath && env.default_model_path) {
           $("model-path").value = env.default_model_path;
+          syncQuantFromPath(env.default_model_path);
           initializedModelPath = true;
         }
 
@@ -1131,9 +1175,15 @@
     });
 
     $("btn-download-model").addEventListener("click", async () => {
-      setToast("Downloading quantized model from Hugging Face into ./model/ ...");
+      const selectedId = $("model-quant").value;
+      const entry = modelCatalog.find((m) => m.id === selectedId);
+      const repoId = entry ? entry.repo_id : undefined;
+      const targetDir = (entry ? entry.dir : $("model-path").value) || undefined;
+      if (targetDir) $("model-path").value = targetDir;
+      setToast(`Downloading ${repoId || "model"} from Hugging Face...`);
       const res = await api("/api/download-model", "POST", {
-        target_dir: $("model-path").value || undefined,
+        repo_id: repoId,
+        target_dir: targetDir,
       });
       setToast(res.message);
       refreshStatus();
