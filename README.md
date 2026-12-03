@@ -1,4 +1,30 @@
-<h1 align="center">Lumine 2: The First Generalist Agent that Completes Full-Length AAA Games</h1>
+<h1 align="center">Lumine 2 (12 GB+ Consumer GPU Edition): Real-Time Generalist Game Agent</h1>
+
+> [!IMPORTANT]
+> **Community Fork — 12 GB+ GPU Support & One-Click Control Panel**
+> This fork extends [LumineResearch/Lumine2](https://github.com/LumineResearch/Lumine2) to run on **12 GB+ consumer NVIDIA GPUs** (Ampere RTX 3080 Ti / 3090, Ada RTX 4070+, and Blackwell) using **mixed INT8 + Group-128 W4A16-GPTQ** Triton kernels, **zero-copy pinned host `embed_tokens`** (−1.02 GB VRAM, 0% quality loss), and a **zero-setup Windows + WSL2 Web Control Panel**.
+>
+> - **Pre-Quantized 7.3 GB Weights (Hugging Face):** [DeSinc/Lumine2-EN-INT8-W4A16-GPTQ](https://huggingface.co/DeSinc/Lumine2-EN-INT8-W4A16-GPTQ) (100% Top-1/Top-5 quality gate, **~10.2 GB total VRAM** at full 32K context with BF16 KV cache)
+> - **Quantization Notebook:** [colab/Lumine2_EN_Colab_Quantize.ipynb](colab/Lumine2_EN_Colab_Quantize.ipynb)
+>
+> ### One-Click Zero-Setup Quick Start (Windows 10/11 + NVIDIA 12 GB+ GPU)
+> 1. Clone this repository:
+>    ```powershell
+>    git clone https://github.com/DeSinc/Lumine2.git
+>    cd Lumine2
+>    ```
+> 2. Double-click **[Start-Lumine2.bat](Start-Lumine2.bat)**. On first run it automatically checks WSL2, installs the Windows Client environment (standalone Python 3.13), installs the WSL2 GPU Server environment (`server/install_ampere.sh`), and opens the **Web Control Panel** at `http://127.0.0.1:7860`.
+> 3. Click **Download Model (HF)** to fetch the 7.3 GB quantized checkpoint into `./model/`, click **Start Server**, pick your open game window (list or **Pick by Click**), and click **Start Playing**!
+>
+> ### Highlights Added in This Fork
+> - **12 GB+ GPU Serving (`server/start_ampere.sh`, `ampere_quant.py`):** W4A16-GPTQ MLPs + INT8 Attention/GDN/ViT/MTP/LM-Head + zero-copy pinned host `embed_tokens` + optional `REASONING_DRAFT_VOCAB=0` (−268 MB).
+> - **Local Web Control Panel (`Start-Lumine2.bat`, `launcher/`):** Start/stop/monitor WSL2 server & Windows client, live **Current Thought** bubble + Hz meter, **Open Windows** list & **Pick by Click**, auto-saved settings & custom named presets, and one-click HF model download.
+> - **Smart Capture & Safety Cutoffs:** Dynamic per-frame game-window cropping (adapts live if resized/moved), configurable model input resolution (`360p`–`1080p` max cap), **Hold-Key Bridge** (keeps `LB` mining/holding across lower-Hz turns), reliable auto-focus, and automatic pause whenever you move your physical mouse, move the cursor outside the game window, or Alt+Tab away.
+> - **Extra Built-in Game Presets:** Minecraft, Half-Life 2, Portal 1, Garry's Mod (Sandbox), Halo 2 (MCC), Skyrim, and General PC Game (alongside Cyberpunk 2077, Genshin Impact, and Spider-Man 2), split cleanly by EN/ZH language.
+
+---
+
+<h2 align="center">Original Upstream Overview (LumineResearch/Lumine2)</h2>
 
 <p align="center">
   <a href="https://www.lumine2-ai.org/"><img src="https://img.shields.io/badge/Project_Page-0077ff?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Project Page"></a>

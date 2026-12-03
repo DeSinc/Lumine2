@@ -1,0 +1,1177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Lumine 2 — Control Panel</title>
+  <style>
+    :root {
+      --bg-light: #f4f6fa;
+      --bg-dark: #0e1117;
+      --surface-light: #ffffff;
+      --surface-dark: #161b24;
+      --surface-alt-light: #eef2f7;
+      --surface-alt-dark: #1d2432;
+      --border-light: #d6dde8;
+      --border-dark: #2a3447;
+      --text-light: #141923;
+      --text-dark: #e8edf5;
+      --muted-light: #526075;
+      --muted-dark: #93a3ba;
+
+      --brand-light: #3558d6;
+      --brand-dark: #6c8cff;
+      --brand-text-light: #ffffff;
+      --brand-text-dark: #0b1020;
+
+      --ok-light: #16794c;
+      --ok-dark: #3dd68c;
+      --warn-light: #b56600;
+      --warn-dark: #f7b955;
+      --err-light: #c22e3c;
+      --err-dark: #ff6b7a;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-alt: var(--surface-alt-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --brand: var(--brand-light);
+      --brand-text: var(--brand-text-light);
+      --ok: var(--ok-light);
+      --warn: var(--warn-light);
+      --err: var(--err-light);
+      --scrollbar-track: #e6ebf2;
+      --scrollbar-thumb: #8c99ad;
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-alt: var(--surface-alt-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --brand: var(--brand-dark);
+        --brand-text: var(--brand-text-dark);
+        --ok: var(--ok-dark);
+        --warn: var(--warn-dark);
+        --err: var(--err-dark);
+        --scrollbar-track: #161b24;
+        --scrollbar-thumb: #4a576e;
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-alt: light-dark(var(--surface-alt-light), var(--surface-alt-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --brand: light-dark(var(--brand-light), var(--brand-dark));
+        --brand-text: light-dark(var(--brand-text-light), var(--brand-text-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --warn: light-dark(var(--warn-light), var(--warn-dark));
+        --err: light-dark(var(--err-light), var(--err-dark));
+        --scrollbar-track: light-dark(#e6ebf2, #161b24);
+        --scrollbar-thumb: light-dark(#8c99ad, #4a576e);
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--brand);
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .wrap {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      gap: 16px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      letter-spacing: -0.01em;
+    }
+
+    .title-group p {
+      margin: 2px 0 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .env-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-size: 0.85rem;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      font-weight: 500;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      display: inline-block;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .card-head h2 {
+      margin: 0;
+      font-size: 1.05rem;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 12px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field.full { grid-column: 1 / -1; }
+
+    label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.88rem;
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 58px;
+    }
+
+    input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 2px;
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button {
+      cursor: pointer;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      padding: 8px 14px;
+      font: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    button:hover:not(:disabled) { filter: brightness(1.06); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    button.primary {
+      background: var(--brand);
+      color: var(--brand-text);
+      border-color: transparent;
+    }
+    button.danger {
+      background: var(--err);
+      color: #ffffff;
+      border-color: transparent;
+    }
+
+    .log-box {
+      color-scheme: dark;
+      background: #0b0e14;
+      color: #d6e0f0;
+      border: 1px solid #232c3d;
+      border-radius: 8px;
+      padding: 10px 12px;
+      height: 260px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Consolas, "Cascadia Mono", monospace;
+      font-size: 0.78rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+    }
+
+    .health-strip {
+      font-size: 0.8rem;
+      color: var(--muted);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: pre-wrap;
+      max-height: 90px;
+      overflow: auto;
+    }
+
+    .toast {
+      font-size: 0.84rem;
+      color: var(--muted);
+      min-height: 1.2em;
+    }
+
+    details {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      background: var(--surface-alt);
+    }
+    summary {
+      cursor: pointer;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    details .form-grid { margin-top: 10px; }
+
+    .hotkey-note {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    kbd {
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-family: ui-monospace, monospace;
+      font-size: 0.78rem;
+    }
+
+    .thought-banner {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--brand);
+      border-radius: 14px;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .thought-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .thought-title {
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--brand);
+    }
+    .thought-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .thought-bubble {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 0.98rem;
+      line-height: 1.5;
+      min-height: 46px;
+      white-space: pre-wrap;
+    }
+    .thought-bubble.empty {
+      color: var(--muted);
+      font-style: italic;
+      font-size: 0.88rem;
+    }
+    .thought-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .inline-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .inline-row select, .inline-row input {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .inline-row button {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      padding: 7px 10px;
+      font-size: 0.82rem;
+    }
+    .preset-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 16px;
+      font-size: 0.85rem;
+    }
+    .preset-bar select, .preset-bar input {
+      width: auto;
+      min-width: 170px;
+      padding: 6px 10px;
+      font-size: 0.84rem;
+    }
+    .preset-bar button {
+      padding: 6px 12px;
+      font-size: 0.82rem;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-top: 4px;
+    }
+    .check-row input[type="checkbox"] {
+      width: auto;
+      margin: 0;
+    }
+    .check-row label {
+      font-size: 0.84rem;
+      color: var(--text);
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    @supports not (scrollbar-color: auto) {
+      .log-box::-webkit-scrollbar { width: 10px; height: 10px; }
+      .log-box::-webkit-scrollbar-thumb { background: #4a576e; }
+      .log-box::-webkit-scrollbar-track { background: #161b24; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title-group">
+        <h1>Lumine 2 Control Panel</h1>
+        <p>12 GB+ GPU Quantized Server (WSL2) + Windows Real-Time Game Client</p>
+      </div>
+      <div class="header-actions">
+        <span id="toast" class="toast" role="status" aria-live="polite"></span>
+        <button id="btn-stop-all" class="danger" type="button">Stop All</button>
+      </div>
+    </header>
+
+    <section class="env-bar" aria-label="Environment readiness">
+      <span class="pill"><span id="dot-model" class="dot"></span><span id="lbl-model">Model: checking...</span></span>
+      <span class="pill"><span id="dot-svenv" class="dot"></span><span id="lbl-svenv">Server venv</span></span>
+      <span class="pill"><span id="dot-cvenv" class="dot"></span><span id="lbl-cvenv">Client venv</span></span>
+      <div style="margin-left:auto; display:flex; gap:8px; flex-wrap:wrap;">
+        <button id="btn-download-model" type="button">Download Model (HF)</button>
+        <button id="btn-setup-server" type="button">Install / Repair Server</button>
+        <button id="btn-setup-client" type="button">Install / Repair Client</button>
+      </div>
+    </section>
+
+    <section class="preset-bar" aria-label="Saved presets">
+      <strong style="font-size:0.82rem; color:var(--muted);">Presets (auto-saved):</strong>
+      <select id="preset-select" aria-label="Saved presets"></select>
+      <button id="btn-preset-load" type="button">Load</button>
+      <button id="btn-preset-delete" type="button">Delete</button>
+      <input id="preset-name" type="text" placeholder="New preset name (e.g. Minecraft Rust)">
+      <button id="btn-preset-save" class="primary" type="button">Save Preset</button>
+    </section>
+
+    <section class="thought-banner" aria-label="Current model thought">
+      <div class="thought-head">
+        <span class="thought-title">Current Thought</span>
+        <div class="thought-meta">
+          <span id="meta-hz" class="pill">Speed: —</span>
+          <span id="meta-step" class="pill">Step: 0</span>
+          <span id="meta-crop" class="pill" style="display:none;"></span>
+        </div>
+      </div>
+      <div id="thought-bubble" class="thought-bubble empty">Waiting for the agent to think... Start Server and Client to see live reasoning here.</div>
+      <div class="thought-footer">
+        <span id="thought-when">No thought yet</span>
+        <span id="latest-action">Action: —</span>
+      </div>
+    </section>
+
+    <div class="grid">
+      <!-- SERVER CARD -->
+      <section class="card" aria-label="Inference Server">
+        <div class="card-head">
+          <h2>1. Inference Server (WSL2)</h2>
+          <span class="pill"><span id="dot-server" class="dot"></span><span id="lbl-server-state">Stopped</span></span>
+        </div>
+
+        <div class="form-grid">
+          <div class="field full">
+            <label for="model-path">Model Path (Windows or WSL path)</label>
+            <input id="model-path" type="text" placeholder=".\model">
+          </div>
+
+          <div class="field">
+            <label for="server-profile">Launch Profile</label>
+            <select id="server-profile">
+              <option value="ampere" selected>12 GB+ Quantized (start_ampere.sh)</option>
+              <option value="default">Upstream Default (start.sh)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="server-mode">Thinking Mode</label>
+            <select id="server-mode">
+              <option value="reasoning" selected>Adaptive Thinking (--reasoning)</option>
+              <option value="instant">Instant Action-Only (--no-reasoning)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="server-port">Port</label>
+            <input id="server-port" type="number" value="8000" min="1024" max="65535">
+          </div>
+
+          <div class="field">
+            <label for="vram-preset">VRAM / Context Preset</label>
+            <select id="vram-preset">
+              <option value="32k" selected>Full 12 GB (~10.2 GB total, 32K ctx)</option>
+              <option value="16k">Balanced 12 GB (~9.4 GB total, 16K ctx)</option>
+              <option value="8k">Low VRAM (~8.5 GB total, 8K ctx)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="max-len">Max Context (MAX_LEN)</label>
+            <input id="max-len" type="number" value="32768" step="1024">
+          </div>
+        </div>
+
+        <details>
+          <summary>Advanced GPU / SASH Tuning</summary>
+          <div class="form-grid">
+            <div class="field">
+              <label for="mtp-kv-len">MTP_KV_LEN</label>
+              <input id="mtp-kv-len" type="number" value="8192" step="1024">
+            </div>
+            <div class="field">
+              <label for="action-window">ACTION_WINDOW_FRAMES</label>
+              <input id="action-window" type="number" value="75">
+            </div>
+            <div class="field">
+              <label for="force-thinking">FORCE_THINKING_STEPS</label>
+              <input id="force-thinking" type="number" value="75">
+            </div>
+            <div class="field">
+              <label for="history-rounds">REASONING_HISTORY_ROUNDS</label>
+              <input id="history-rounds" type="number" value="12">
+            </div>
+            <div class="field">
+              <label for="reasoning-temp">REASONING_TEMPERATURE (default 0.9–1.0)</label>
+              <input id="reasoning-temp" type="number" value="0.9" min="0.1" max="1.5" step="0.05">
+            </div>
+            <div class="field">
+              <label for="kv-cache-dtype">KV_CACHE_DTYPE (Ampere SM8x uses bf16)</label>
+              <select id="kv-cache-dtype">
+                <option value="bf16" selected>bf16 (Default on Ampere / 12 GB+)</option>
+                <option value="fp8">fp8 (Ada / Hopper / Blackwell only)</option>
+              </select>
+            </div>
+            <div class="field full check-row">
+              <input id="pinned-embed-offload" type="checkbox" checked>
+              <label for="pinned-embed-offload">Zero-copy host embed_tokens (saves ~1.0 GB VRAM, 0% quality loss)</label>
+            </div>
+            <div class="field full check-row">
+              <input id="disable-reasoning-draft" type="checkbox">
+              <label for="disable-reasoning-draft">Save ~268 MB VRAM (disable duplicate 65K reasoning draft head)</label>
+            </div>
+          </div>
+        </details>
+
+        <div class="btn-row">
+          <button id="btn-server-start" class="primary" type="button">Start Server</button>
+          <button id="btn-server-stop" class="danger" type="button" disabled>Stop Server</button>
+          <button id="btn-server-reset" type="button">Reset Session</button>
+        </div>
+
+        <div id="server-health" class="health-strip">Server health: offline</div>
+        <pre id="server-log" class="log-box" aria-label="Server output log"></pre>
+      </section>
+
+      <!-- CLIENT CARD -->
+      <section class="card" aria-label="Game Client">
+        <div class="card-head">
+          <h2>2. Game Client (Windows)</h2>
+          <span class="pill"><span id="dot-client" class="dot"></span><span id="lbl-client-state">Stopped</span></span>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="client-lang">Prompt Language</label>
+            <select id="client-lang">
+              <option value="en" selected>English (EN)</option>
+              <option value="zh">Chinese (ZH)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="client-game">Game Preset</label>
+            <select id="client-game"></select>
+          </div>
+
+          <div class="field full">
+            <label for="window-picker-select">Open Windows (pick from list or click any window)</label>
+            <div class="inline-row">
+              <select id="window-picker-select">
+                <option value="">— Select an open window —</option>
+              </select>
+              <button id="btn-refresh-windows" type="button" title="Refresh open windows">Refresh</button>
+              <button id="btn-pick-window" type="button" title="Click a window on screen to select it">Pick by Click</button>
+            </div>
+          </div>
+
+          <div class="field full">
+            <label for="client-process">Game Executable (--process-name, optional — leave blank to switch manually)</label>
+            <input id="client-process" type="text" placeholder="horizon-client.exe, javaw.exe, Cyberpunk2077.exe">
+          </div>
+
+          <div class="field full">
+            <label for="client-instruction">Task Instruction</label>
+            <textarea id="client-instruction" placeholder="Progress through the main storyline"></textarea>
+          </div>
+
+          <div class="field">
+            <label for="client-delay">Start Delay (seconds)</label>
+            <input id="client-delay" type="number" value="5" min="0" step="1">
+          </div>
+
+          <div class="field">
+            <label for="client-max-steps">Max Steps (0 = until stopped)</label>
+            <input id="client-max-steps" type="number" value="0" min="0">
+          </div>
+
+          <div class="field">
+            <label for="client-frame-size">Model Input Resolution (max 1080p)</label>
+            <select id="client-frame-size">
+              <option value="1280x720" selected>720p (1280x720 — Native default)</option>
+              <option value="960x540">540p (960x540 — Faster, balanced)</option>
+              <option value="864x480">480p (864x480 — Fast)</option>
+              <option value="640x360">360p (640x360 — Fastest, lower text clarity)</option>
+              <option value="1920x1080">1080p (1920x1080 — Max cap, slowest)</option>
+              <option value="auto">Auto (Window size, capped at 1080p)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="client-handoff-grace">Hold-Key Bridge (ms — keeps LB mining held)</label>
+            <input id="client-handoff-grace" type="number" value="750" min="0" max="3000" step="50">
+          </div>
+
+          <div class="field">
+            <label for="client-mouse-pause">User Mouse Pause (ms — 0 disables)</label>
+            <input id="client-mouse-pause" type="number" value="750" min="0" max="5000" step="50">
+          </div>
+
+          <div class="field">
+            <label for="client-monitor">Monitor Index</label>
+            <input id="client-monitor" type="number" value="1" min="1">
+          </div>
+
+          <div class="field full check-row">
+            <input id="client-crop-window" type="checkbox" checked>
+            <label for="client-crop-window">Crop capture to focused game window (adapts live if resized or moved)</label>
+          </div>
+
+          <div class="field full">
+            <label for="client-url">Server API URL</label>
+            <input id="client-url" type="text" value="http://127.0.0.1:8000/v1/chat/completions">
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button id="btn-client-start" class="primary" type="button">Start Playing</button>
+          <button id="btn-client-stop" class="danger" type="button" disabled>Stop Client</button>
+          <span class="hotkey-note">Emergency stop anytime: <kbd>Ctrl</kbd>+<kbd>F12</kbd></span>
+        </div>
+
+        <pre id="client-log" class="log-box" aria-label="Client output log"></pre>
+      </section>
+    </div>
+
+    <!-- SETUP LOG (hidden until setup runs) -->
+    <section id="setup-card" class="card" style="display:none;" aria-label="Setup Output">
+      <div class="card-head">
+        <h2>Setup / Installer Log</h2>
+        <span class="pill"><span id="dot-setup" class="dot"></span><span id="lbl-setup-state">Idle</span></span>
+      </div>
+      <pre id="setup-log" class="log-box" aria-label="Installer output log"></pre>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let allGames = [];
+    let gamesMap = {};
+    let savedSettings = { last: {}, presets: {} };
+    let initializedModelPath = false;
+    let saveTimer = null;
+
+    function collectFormState() {
+      return {
+        model_path: $("model-path").value,
+        server_profile: $("server-profile").value,
+        server_mode: $("server-mode").value,
+        server_port: $("server-port").value,
+        vram_preset: $("vram-preset").value,
+        max_len: $("max-len").value,
+        mtp_kv_len: $("mtp-kv-len").value,
+        action_window: $("action-window").value,
+        force_thinking: $("force-thinking").value,
+        history_rounds: $("history-rounds").value,
+        reasoning_temp: $("reasoning-temp").value,
+        kv_cache_dtype: $("kv-cache-dtype").value,
+        pinned_embed_offload: $("pinned-embed-offload").checked,
+        disable_reasoning_draft: $("disable-reasoning-draft").checked,
+        client_lang: $("client-lang").value,
+        client_game: $("client-game").value,
+        client_process: $("client-process").value,
+        client_instruction: $("client-instruction").value,
+        client_delay: $("client-delay").value,
+        client_max_steps: $("client-max-steps").value,
+        client_frame_size: $("client-frame-size").value,
+        client_handoff_grace: $("client-handoff-grace").value,
+        client_mouse_pause: $("client-mouse-pause").value,
+        client_monitor: $("client-monitor").value,
+        client_crop_window: $("client-crop-window").checked,
+        client_url: $("client-url").value,
+      };
+    }
+
+    function applyFormState(st) {
+      if (!st || typeof st !== "object") return;
+      const setVal = (id, key) => {
+        if (st[key] !== undefined && st[key] !== null && st[key] !== "") $(id).value = st[key];
+      };
+      if (st.model_path) {
+        $("model-path").value = st.model_path;
+        initializedModelPath = true;
+      }
+      setVal("server-profile", "server_profile");
+      setVal("server-mode", "server_mode");
+      setVal("server-port", "server_port");
+      setVal("vram-preset", "vram_preset");
+      setVal("max-len", "max_len");
+      setVal("mtp-kv-len", "mtp_kv_len");
+      setVal("action-window", "action_window");
+      setVal("force-thinking", "force_thinking");
+      setVal("history-rounds", "history_rounds");
+      setVal("reasoning-temp", "reasoning_temp");
+      setVal("kv-cache-dtype", "kv_cache_dtype");
+      if (typeof st.pinned_embed_offload === "boolean") $("pinned-embed-offload").checked = st.pinned_embed_offload;
+      if (typeof st.disable_reasoning_draft === "boolean") $("disable-reasoning-draft").checked = st.disable_reasoning_draft;
+      if (st.client_lang) {
+        $("client-lang").value = st.client_lang;
+        renderGameOptions(st.client_lang, st.client_game || null, false);
+      } else if (st.client_game) {
+        $("client-game").value = st.client_game;
+      }
+      if (st.client_process !== undefined) $("client-process").value = st.client_process;
+      if (st.client_instruction !== undefined) $("client-instruction").value = st.client_instruction;
+      setVal("client-delay", "client_delay");
+      setVal("client-max-steps", "client_max_steps");
+      setVal("client-frame-size", "client_frame_size");
+      setVal("client-handoff-grace", "client_handoff_grace");
+      setVal("client-mouse-pause", "client_mouse_pause");
+      setVal("client-monitor", "client_monitor");
+      if (typeof st.client_crop_window === "boolean") $("client-crop-window").checked = st.client_crop_window;
+      setVal("client-url", "client_url");
+    }
+
+    function scheduleAutoSave() {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        api("/api/settings", "POST", { last: collectFormState() }).catch(() => {});
+      }, 300);
+    }
+
+    function renderPresetsDropdown() {
+      const sel = $("preset-select");
+      const prev = sel.value;
+      sel.innerHTML = "";
+      const names = Object.keys(savedSettings.presets || {}).sort((a, b) => a.localeCompare(b));
+      if (names.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "— No saved presets yet —";
+        sel.appendChild(opt);
+        return;
+      }
+      for (const n of names) {
+        const opt = document.createElement("option");
+        opt.value = n;
+        opt.textContent = n;
+        sel.appendChild(opt);
+      }
+      if (prev && names.includes(prev)) sel.value = prev;
+    }
+
+    async function loadWindowsList() {
+      const data = await api("/api/windows");
+      const sel = $("window-picker-select");
+      sel.innerHTML = '<option value="">— Select an open window —</option>';
+      for (const w of data.windows || []) {
+        const opt = document.createElement("option");
+        opt.value = w.process_name;
+        const shortTitle = w.title.length > 48 ? w.title.slice(0, 48) + "…" : w.title;
+        opt.textContent = `${w.process_name} — ${shortTitle} (${w.width}x${w.height})`;
+        sel.appendChild(opt);
+      }
+    }
+
+    function setToast(msg) {
+      $("toast").textContent = msg || "";
+    }
+
+    async function api(path, method = "GET", body = null) {
+      const opts = { method, headers: {} };
+      if (body !== null) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(path, opts);
+      return await res.json();
+    }
+
+    function updateLog(el, lines) {
+      const atBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < 36;
+      const text = (lines || []).join("\n");
+      if (el.textContent !== text) {
+        el.textContent = text;
+        if (atBottom) el.scrollTop = el.scrollHeight;
+      }
+    }
+
+    async function loadGames() {
+      const data = await api("/api/games");
+      allGames = data.games || [];
+      gamesMap = {};
+      for (const g of allGames) {
+        gamesMap[g.id] = g;
+      }
+      renderGameOptions($("client-lang").value, "minecraft_en");
+    }
+
+    function renderGameOptions(lang, preferredId = null, applyDefaults = true) {
+      const sel = $("client-game");
+      sel.innerHTML = "";
+      const filtered = allGames.filter(g => g.lang === lang);
+      for (const g of filtered) {
+        const opt = document.createElement("option");
+        opt.value = g.id;
+        opt.textContent = g.label || g.id;
+        sel.appendChild(opt);
+      }
+      const chosen = (preferredId && filtered.find(g => g.id === preferredId))
+        || filtered[0];
+      if (chosen) {
+        sel.value = chosen.id;
+        if (applyDefaults) applyGameDefaults(chosen.id);
+      }
+    }
+
+    function applyGameDefaults(gameId) {
+      const g = gamesMap[gameId];
+      if (!g) return;
+      $("client-process").value = g.process_name || "";
+      $("client-instruction").value = g.instruction || "";
+    }
+
+    async function refreshStatus() {
+      try {
+        const s = await api("/api/status");
+        const env = s.env || {};
+        if (!initializedModelPath && env.default_model_path) {
+          $("model-path").value = env.default_model_path;
+          initializedModelPath = true;
+        }
+
+        $("dot-model").className = "dot " + (env.model_config_found ? "ok" : "err");
+        $("lbl-model").textContent = env.model_config_found
+          ? `Model ready (${env.model_shards_count} shards)`
+          : "Model config.json not found";
+
+        $("dot-svenv").className = "dot " + (env.server_venv_ready ? "ok" : "warn");
+        $("lbl-svenv").textContent = env.server_venv_ready ? "Server venv ready" : "Server venv missing";
+
+        $("dot-cvenv").className = "dot " + (env.client_venv_ready ? "ok" : "warn");
+        $("lbl-cvenv").textContent = env.client_venv_ready ? "Client venv ready" : "Client venv missing";
+
+        // Server status
+        const srvRunning = Boolean(s.server && s.server.running);
+        const srvReady = Boolean(s.server_health && s.server_health.reachable);
+        if (srvReady) {
+          $("dot-server").className = "dot ok";
+          $("lbl-server-state").textContent = `Ready (:${s.server_port})`;
+          $("server-health").textContent = "Server /health: " + JSON.stringify(s.server_health.data);
+        } else if (srvRunning) {
+          $("dot-server").className = "dot warn";
+          $("lbl-server-state").textContent = "Starting / Warming up...";
+          $("server-health").textContent = "Waiting for Uvicorn on port " + s.server_port + "...";
+        } else {
+          $("dot-server").className = "dot";
+          $("lbl-server-state").textContent = "Stopped";
+          $("server-health").textContent = "Server health: offline";
+        }
+        $("btn-server-start").disabled = srvRunning;
+        $("btn-server-stop").disabled = !srvRunning && !srvReady;
+        updateLog($("server-log"), s.server ? s.server.logs : []);
+
+        // Client status
+        const cliRunning = Boolean(s.client && s.client.running);
+        $("dot-client").className = "dot " + (cliRunning ? "ok" : "");
+        $("lbl-client-state").textContent = cliRunning ? "Running" : "Stopped";
+        $("btn-client-start").disabled = cliRunning;
+        $("btn-client-stop").disabled = !cliRunning;
+        updateLog($("client-log"), s.client ? s.client.logs : []);
+
+        // Live thought bubble & telemetry
+        const tel = s.telemetry || {};
+        $("meta-step").textContent = `Step: ${tel.latest_step || 0}`;
+        $("meta-hz").textContent = tel.live_hz ? `Speed: ${tel.live_hz} Hz` : "Speed: —";
+        if (tel.crop_info) {
+          $("meta-crop").style.display = "inline-flex";
+          $("meta-crop").textContent = `Crop: ${tel.crop_info.split(" (")[0]}`;
+        } else {
+          $("meta-crop").style.display = "none";
+        }
+        const bubble = $("thought-bubble");
+        if (tel.latest_thought) {
+          bubble.className = "thought-bubble";
+          bubble.textContent = tel.latest_thought;
+          $("thought-when").textContent = `Step ${tel.latest_thought_step} at ${tel.latest_thought_time}`;
+        } else {
+          bubble.className = "thought-bubble empty";
+          bubble.textContent = cliRunning
+            ? "Agent is acting — waiting for its next reasoning thought..."
+            : "Waiting for the agent to think... Start Server and Client to see live reasoning here.";
+          $("thought-when").textContent = "No thought yet";
+        }
+        $("latest-action").textContent = tel.latest_action
+          ? `Action: ${tel.latest_action.slice(0, 90)}`
+          : "Action: —";
+
+        // Setup status
+        const setupLogs = (s.setup && s.setup.logs) || [];
+        const setupRunning = Boolean(s.setup && s.setup.running);
+        if (setupRunning || setupLogs.length > 0) {
+          $("setup-card").style.display = "flex";
+          $("dot-setup").className = "dot " + (setupRunning ? "warn" : "ok");
+          $("lbl-setup-state").textContent = setupRunning ? "Running..." : "Finished";
+          updateLog($("setup-log"), setupLogs);
+        }
+      } catch (err) {
+        setToast("Lost connection to local launcher.");
+      }
+    }
+
+    $("client-lang").addEventListener("change", (e) => {
+      renderGameOptions(e.target.value);
+      scheduleAutoSave();
+    });
+    $("client-game").addEventListener("change", (e) => {
+      applyGameDefaults(e.target.value);
+      scheduleAutoSave();
+    });
+    $("window-picker-select").addEventListener("change", (e) => {
+      if (e.target.value) {
+        $("client-process").value = e.target.value;
+        setToast(`Selected process: ${e.target.value}`);
+        scheduleAutoSave();
+      }
+    });
+    $("btn-refresh-windows").addEventListener("click", async () => {
+      await loadWindowsList();
+      setToast("Refreshed open windows list.");
+    });
+    $("btn-pick-window").addEventListener("click", async () => {
+      const btn = $("btn-pick-window");
+      btn.disabled = true;
+      btn.textContent = "Click target window...";
+      setToast("Click on any game window within 10 seconds...");
+      try {
+        const res = await api("/api/pick-window", "POST");
+        if (res.ok && res.process_name) {
+          $("client-process").value = res.process_name;
+          scheduleAutoSave();
+          loadWindowsList();
+        }
+        setToast(res.message || "Window picker finished.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Pick by Click";
+      }
+    });
+    $("btn-preset-save").addEventListener("click", async () => {
+      const name = $("preset-name").value.trim() || $("preset-select").value.trim();
+      if (!name) {
+        setToast("Enter a preset name first.");
+        return;
+      }
+      const res = await api("/api/presets/save", "POST", { name, fields: collectFormState() });
+      if (res.ok && res.settings) {
+        savedSettings = res.settings;
+        renderPresetsDropdown();
+        $("preset-select").value = name;
+        $("preset-name").value = "";
+      }
+      setToast(res.message);
+    });
+    $("btn-preset-load").addEventListener("click", () => {
+      const name = $("preset-select").value;
+      const fields = (savedSettings.presets || {})[name];
+      if (!fields) {
+        setToast("Select a saved preset to load.");
+        return;
+      }
+      applyFormState(fields);
+      scheduleAutoSave();
+      setToast(`Loaded preset '${name}'.`);
+    });
+    $("btn-preset-delete").addEventListener("click", async () => {
+      const name = $("preset-select").value;
+      if (!name) return;
+      const res = await api("/api/presets/delete", "POST", { name });
+      if (res.ok && res.settings) {
+        savedSettings = res.settings;
+        renderPresetsDropdown();
+      }
+      setToast(res.message);
+    });
+    document.querySelectorAll("input, select, textarea").forEach((el) => {
+      if (["preset-select", "preset-name", "window-picker-select"].includes(el.id)) return;
+      el.addEventListener("change", scheduleAutoSave);
+    });
+    $("vram-preset").addEventListener("change", (e) => {
+      const presets = {
+        "32k": { maxLen: 32768, mtpKv: 8192, frames: 75, force: 75, rounds: 12, noDraft: false },
+        "16k": { maxLen: 16384, mtpKv: 4096, frames: 45, force: 50, rounds: 10, noDraft: false },
+        "8k":  { maxLen: 8192,  mtpKv: 2048, frames: 20, force: 25, rounds: 6,  noDraft: true },
+      };
+      const p = presets[e.target.value];
+      if (!p) return;
+      $("max-len").value = p.maxLen;
+      $("mtp-kv-len").value = p.mtpKv;
+      $("action-window").value = p.frames;
+      $("force-thinking").value = p.force;
+      $("history-rounds").value = p.rounds;
+      $("disable-reasoning-draft").checked = p.noDraft;
+      scheduleAutoSave();
+    });
+    $("server-port").addEventListener("input", (e) => {
+      const p = e.target.value || "8000";
+      $("client-url").value = `http://127.0.0.1:${p}/v1/chat/completions`;
+    });
+
+    $("btn-server-start").addEventListener("click", async () => {
+      setToast("Starting WSL2 inference server...");
+      const res = await api("/api/server/start", "POST", {
+        model_path: $("model-path").value,
+        profile: $("server-profile").value,
+        mode: $("server-mode").value,
+        port: Number($("server-port").value) || 8000,
+        max_len: Number($("max-len").value) || 32768,
+        mtp_kv_len: Number($("mtp-kv-len").value) || 8192,
+        action_window_frames: Number($("action-window").value) || 30,
+        force_thinking_steps: Number($("force-thinking").value) || 25,
+        reasoning_history_rounds: Number($("history-rounds").value) || 6,
+        reasoning_temperature: Number($("reasoning-temp").value) || 0.7,
+        kv_cache_dtype: $("kv-cache-dtype").value,
+        pinned_embed_offload: $("pinned-embed-offload").checked,
+        disable_reasoning_draft: $("disable-reasoning-draft").checked,
+      });
+      setToast(res.message);
+      refreshStatus();
+    });
+
+    $("btn-server-stop").addEventListener("click", async () => {
+      setToast("Stopping server...");
+      const res = await api("/api/server/stop", "POST");
+      setToast(res.message);
+      refreshStatus();
+    });
+
+    $("btn-server-reset").addEventListener("click", async () => {
+      const res = await api("/api/server/reset", "POST", { port: Number($("server-port").value) || 8000 });
+      setToast(res.message);
+    });
+
+    $("btn-client-start").addEventListener("click", async () => {
+      setToast("Starting Windows game client...");
+      const res = await api("/api/client/start", "POST", {
+        game: $("client-game").value,
+        process_name: $("client-process").value,
+        instruction: $("client-instruction").value,
+        start_delay: Number($("client-delay").value) || 0,
+        max_steps: Number($("client-max-steps").value) || 0,
+        monitor_index: Number($("client-monitor").value) || 1,
+        frame_size: $("client-frame-size").value,
+        handoff_grace_ms: Number($("client-handoff-grace").value) || 750,
+        user_mouse_pause_ms: Number($("client-mouse-pause").value ?? 750),
+        crop_window: $("client-crop-window").checked,
+        api_url: $("client-url").value,
+      });
+      setToast(res.message);
+      refreshStatus();
+    });
+
+    $("btn-client-stop").addEventListener("click", async () => {
+      setToast("Stopping client...");
+      const res = await api("/api/client/stop", "POST");
+      setToast(res.message);
+      refreshStatus();
+    });
+
+    $("btn-download-model").addEventListener("click", async () => {
+      setToast("Downloading quantized model from Hugging Face into ./model/ ...");
+      const res = await api("/api/download-model", "POST", {
+        target_dir: $("model-path").value || undefined,
+      });
+      setToast(res.message);
+      refreshStatus();
+    });
+
+    $("btn-setup-client").addEventListener("click", async () => {
+      setToast("Running client/install.ps1...");
+      const res = await api("/api/setup", "POST", { target: "client" });
+      setToast(res.message);
+      refreshStatus();
+    });
+
+    $("btn-setup-server").addEventListener("click", async () => {
+      setToast("Running WSL server installer...");
+      const res = await api("/api/setup", "POST", { target: "server" });
+      setToast(res.message);
+      refreshStatus();
+    });
+
+    $("btn-stop-all").addEventListener("click", async () => {
+      setToast("Stopping all processes...");
+      const res = await api("/api/stop-all", "POST");
+      setToast(res.message);
+      refreshStatus();
+    });
+
+    async function init() {
+      await loadGames();
+      try {
+        savedSettings = await api("/api/settings");
+        renderPresetsDropdown();
+        if (savedSettings.last && Object.keys(savedSettings.last).length > 0) {
+          applyFormState(savedSettings.last);
+        }
+      } catch (_) {}
+      loadWindowsList().catch(() => {});
+      await refreshStatus();
+    }
+
+    init();
+    setInterval(refreshStatus, 1200);
+  </script>
+</body>
+</html>

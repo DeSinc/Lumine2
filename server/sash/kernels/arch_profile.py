@@ -80,6 +80,10 @@ class ArchProfile:
     def is_sm120(self) -> bool:
         return self.capability == (12, 0)
 
+    @property
+    def is_sm8x(self) -> bool:
+        return self.capability[0] == 8 and self.capability[1] < 9
+
 
 def resolve_arch_profile(
     capability: tuple[int, int] | None,
@@ -91,13 +95,16 @@ def resolve_arch_profile(
     cap = capability if capability is not None else (0, 0)
     is_90 = cap == (9, 0)
     is_120 = cap == (12, 0)
+    is_8x = cap[0] == 8 and cap[1] < 9
 
-    arch_name = "sm90" if is_90 else ("sm120" if is_120 else "generic")
+    arch_name = "sm90" if is_90 else ("sm120" if is_120 else ("sm8x" if is_8x else "generic"))
     tp_size = config.get_int("TP_SIZE", environ=env)
     if tp_size not in (1, 2):
         raise ValueError(f"TP_SIZE must be 1 or 2, got {tp_size}")
     use_sm90_kv = is_90 and config.get_bool("SM90_FA3_KV", environ=env)
-    kv_backend_kind = "sm90_contig_fp8_vt" if use_sm90_kv else "paged_fp8"
+    kv_backend_kind = (
+        "sm90_contig_fp8_vt" if use_sm90_kv else ("contig_bf16" if is_8x else "paged_fp8")
+    )
 
     if use_sm90_kv:
         default_nsplit = max(32, sm_count // max(kv_heads, 1)) if sm_count else (66 if tp_size == 2 else 33)

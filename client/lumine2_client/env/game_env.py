@@ -98,10 +98,11 @@ class ActionTimer:
 
 class GeneralGameEnv(gym.Env):
     def __init__(self, obs_fps=5, action_fps=30, monitor_index=1,
-                 *, stop_event=None, process_name=None):
+                 *, stop_event=None, process_name=None, crop_to_window=True):
         super().__init__()
         if obs_fps <= 0 or action_fps < obs_fps:
             raise ValueError("Expected action_fps >= obs_fps > 0")
+        self._enable_dpi_awareness()
         self.obs_fps = obs_fps
         self.action_fps = action_fps
         self.action_duration = 1 / action_fps
@@ -110,6 +111,9 @@ class GeneralGameEnv(gym.Env):
         self._focus_wait_seconds = 0.0
         self._action_timer = None
         self.monitor_index = monitor_index
+        self.crop_to_window = crop_to_window
+        self._monitor_rect = self._get_monitor_rect(monitor_index)
+        self._last_crop_size = None
         self.observation_space = spaces.Box(low=0, high=255, shape=(1080, 1920, 3), dtype=np.uint8)
         self.active_keys = set()
         self.frame_buffer = None
@@ -147,9 +151,71 @@ class GeneralGameEnv(gym.Env):
         if stopped:
             raise KeyboardInterrupt
 
+    @staticmethod
+    def _enable_dpi_awareness():
+        if sys.platform != "win32":
+            return
+        try:
+            # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except Exception:
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                pass
+
+    @staticmethod
+    def _get_monitor_rect(monitor_index):
+        if sys.platform != "win32":
+            return (0, 0, 0, 0)
+        try:
+            import win32api
+            monitors = win32api.EnumDisplayMonitors()
+            if 1 <= monitor_index <= len(monitors):
+                info = win32api.GetMonitorInfo(monitors[monitor_index - 1][0])
+                return tuple(info["Monitor"])
+        except Exception:
+            pass
+        return (0, 0, 0, 0)
+
+    def _crop_frame_to_window(self, frame):
+        if not self.crop_to_window or sys.platform != "win32":
+            return frame
+        try:
+            import win32gui
+            hwnd = self.game_hwnd if (self.game_hwnd and win32gui.IsWindow(self.game_hwnd)) else win32gui.GetForegroundWindow()
+            if not hwnd or not win32gui.IsWindow(hwnd) or win32gui.IsIconic(hwnd):
+                return frame
+            # Use client area (excludes title bar & window borders) in physical screen coords.
+            _, _, cw, ch = win32gui.GetClientRect(hwnd)
+            if cw < 64 or ch < 64:
+                return frame
+            left, top = win32gui.ClientToScreen(hwnd, (0, 0))
+            right, bottom = left + cw, top + ch
+            mon_left, mon_top, _, _ = self._monitor_rect
+            fh, fw = frame.shape[:2]
+            x1 = max(0, min(fw, left - mon_left))
+            y1 = max(0, min(fh, top - mon_top))
+            x2 = max(0, min(fw, right - mon_left))
+            y2 = max(0, min(fh, bottom - mon_top))
+            if (x2 - x1) < 64 or (y2 - y1) < 64:
+                return frame
+            size = (x2 - x1, y2 - y1)
+            if size != self._last_crop_size:
+                self._last_crop_size = size
+                print(f"Capture window crop updated: {size[0]}x{size[1]} (offset {x1},{y1} on {fw}x{fh} monitor)", flush=True)
+            if x1 == 0 and y1 == 0 and x2 == fw and y2 == fh:
+                return frame
+            return frame[y1:y2, x1:x2].copy()
+        except Exception:
+            return frame
+
     def _init_capture(self):
         from windows_capture import WindowsCapture, Frame, InternalCaptureControl
-        capture = WindowsCapture(cursor_capture=True, monitor_index=self.monitor_index)
+        try:
+            capture = WindowsCapture(cursor_capture=True, draw_border=False, monitor_index=self.monitor_index)
+        except Exception:
+            capture = WindowsCapture(cursor_capture=True, monitor_index=self.monitor_index)
 
         @capture.event
         def on_frame_arrived(frame: Frame, capture_control: InternalCaptureControl):
@@ -207,7 +273,8 @@ class GeneralGameEnv(gym.Env):
                     if check_age and age > self.max_frame_age_seconds:
                         stale_age = age
                     else:
-                        return self.frame_buffer.copy(), {
+                        frame = self._crop_frame_to_window(self.frame_buffer.copy())
+                        return frame, {
                             "observation_captured_at_unix": self.frame_captured_at_unix,
                             "observation_frame_id": self.frame_num,
                             "observation_age_ms": age * 1000,
@@ -298,25 +365,76 @@ class GeneralGameEnv(gym.Env):
         self.game_pid, self.game_hwnd = windows[0]
         print(f"Attached to {self.process_name} (PID {self.game_pid})", flush=True)
 
+    def is_game_focused(self):
+        """Return True if no target HWND is pinned or the target game window is foreground."""
+        if not self.game_hwnd or sys.platform != "win32":
+            return True
+        try:
+            import win32gui
+            if not win32gui.IsWindow(self.game_hwnd):
+                raise RuntimeError("The selected game window has closed")
+            return win32gui.GetForegroundWindow() == self.game_hwnd
+        except RuntimeError:
+            raise
+        except Exception:
+            return True
+
+    def is_cursor_in_window(self):
+        """Return True if the physical mouse cursor is within the target game window rect."""
+        if not self.game_hwnd or sys.platform != "win32":
+            return True
+        try:
+            import win32gui
+            if not win32gui.IsWindow(self.game_hwnd) or win32gui.IsIconic(self.game_hwnd):
+                return False
+            pt = wintypes.POINT()
+            if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+                return True
+            left, top, right, bottom = win32gui.GetWindowRect(self.game_hwnd)
+            return left <= pt.x < right and top <= pt.y < bottom
+        except Exception:
+            return True
+
     def refocus_game_window(self):
         self._check_stop()
         if self.game_hwnd:
             import pywintypes
+            import win32con
             import win32gui
+            import win32process
             if not win32gui.IsWindow(self.game_hwnd):
                 raise RuntimeError("The selected game window has closed")
             if win32gui.GetForegroundWindow() != self.game_hwnd:
                 if win32gui.IsIconic(self.game_hwnd):
-                    import win32con
                     win32gui.ShowWindow(self.game_hwnd, win32con.SW_RESTORE)
                 focus_error = None
+                user32 = ctypes.windll.user32
+                kernel32 = ctypes.windll.kernel32
+                cur_tid = kernel32.GetCurrentThreadId()
+                fg_hwnd = win32gui.GetForegroundWindow()
+                fg_tid = win32process.GetWindowThreadProcessId(fg_hwnd)[0] if fg_hwnd else 0
+                tgt_tid = win32process.GetWindowThreadProcessId(self.game_hwnd)[0]
+                attached_fg = False
+                attached_tgt = False
                 try:
+                    # Windows restricts background processes from SetForegroundWindow;
+                    # attaching to the foreground/target input threads unlocks activation.
+                    if fg_tid and fg_tid != cur_tid:
+                        attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+                    if tgt_tid and tgt_tid != cur_tid and tgt_tid != fg_tid:
+                        attached_tgt = bool(user32.AttachThreadInput(cur_tid, tgt_tid, True))
+                    # Brief Alt tap satisfies Windows foreground lock timeout when needed.
+                    user32.keybd_event(0x12, 0, 0, 0)
+                    user32.keybd_event(0x12, 0, 2, 0)
+                    win32gui.BringWindowToTop(self.game_hwnd)
                     win32gui.SetForegroundWindow(self.game_hwnd)
-                except pywintypes.error as exc:
-                    # Windows may deny foreground activation even for a valid HWND.
+                except (pywintypes.error, Exception) as exc:
                     focus_error = exc
-                # Activation of another thread's window is asynchronous. Do not
-                # interpret an immediate foreground check as a failed request.
+                finally:
+                    if attached_tgt:
+                        user32.AttachThreadInput(cur_tid, tgt_tid, False)
+                    if attached_fg:
+                        user32.AttachThreadInput(cur_tid, fg_tid, False)
                 if self._wait_for_game_focus(2):
                     return True
                 print("Could not focus the game automatically; switch to it within 10s "

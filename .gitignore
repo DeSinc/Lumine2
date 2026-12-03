@@ -250,9 +250,11 @@ dist/
 *.pth
 *.ckpt
 models/
+model/
 checkpoints/
 logs/
 execution_data/
+launcher/user_settings.json
 *.log
 
 # Operating system files
