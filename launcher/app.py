@@ -1,4 +1,4 @@
-"""Local Web UI & process manager for Lumine 2 (WSL2 Server + Windows Client).
+"""Local Web UI & process manager for Lumine 2 (Native Windows Server + Windows Client).
 
 Uses only the Python standard library so it runs immediately with client/.venv
 or any system Python 3.10+.
@@ -11,6 +11,8 @@ import json
 import mimetypes
 import os
 import re
+import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -30,6 +32,8 @@ LAUNCHER_DIR = Path(__file__).resolve().parent
 SERVER_DIR = REPO_ROOT / "server"
 CLIENT_DIR = REPO_ROOT / "client"
 DEFAULT_MODEL_DIR = REPO_ROOT / "model"
+SERVER_PYTHON = SERVER_DIR / ".venv-windows" / "Scripts" / "python.exe"
+SERVER_CACHE_DIR = SERVER_DIR / ".install-cache-windows"
 CLIENT_PYTHON = CLIENT_DIR / ".venv" / "Scripts" / "python.exe"
 CLIENT_CONFIG_PATH = CLIENT_DIR / "config.json"
 PROMPTS_GAMES_DIR = CLIENT_DIR / "prompts" / "games"
@@ -38,6 +42,7 @@ DEFAULT_HF_MODEL_REPO = os.environ.get("LUMINE_HF_MODEL_REPO", "DeSinc/Lumine2-E
 
 UI_HOST = os.environ.get("LUMINE_UI_HOST", "127.0.0.1")
 UI_PORT = int(os.environ.get("LUMINE_UI_PORT", "7860"))
+SESSION_TOKEN = secrets.token_urlsafe(24)
 
 
 def win_to_wsl_path(path_str: str) -> str:
@@ -207,7 +212,7 @@ class LumineManager:
     """Coordinates server, client, setup, and live health checks."""
 
     def __init__(self) -> None:
-        self.server_proc = ManagedProcess("Server (WSL2)")
+        self.server_proc = ManagedProcess("Server (Windows)")
         self.client_proc = ManagedProcess("Client (Windows)", on_line=self._on_client_line)
         self.setup_proc = ManagedProcess("Setup")
         self.server_port = 8000
@@ -288,7 +293,7 @@ class LumineManager:
         model_dir = Path(self.server_model_path) if self.server_model_path else DEFAULT_MODEL_DIR
         has_config = (model_dir / "config.json").is_file()
         shards = sorted(p.name for p in model_dir.glob("*.safetensors")) if model_dir.is_dir() else []
-        server_venv = (SERVER_DIR / ".venv" / "pyvenv.cfg").is_file()
+        server_venv = SERVER_PYTHON.is_file()
         client_venv = CLIENT_PYTHON.is_file()
         return {
             "repo_root": str(REPO_ROOT),
@@ -298,7 +303,7 @@ class LumineManager:
             "model_shards_count": len(shards),
             "server_venv_ready": server_venv,
             "client_venv_ready": client_venv,
-            "start_ampere_exists": (SERVER_DIR / "start_ampere.sh").is_file(),
+            "start_ampere_exists": (SERVER_DIR / "install_windows.ps1").is_file(),
             "default_hf_repo": DEFAULT_HF_MODEL_REPO,
         }
 
@@ -510,9 +515,11 @@ class LumineManager:
         return False, {"message": f"Preset '{name}' not found.", "settings": data}
 
     def start_server(self, opts: dict[str, Any]) -> tuple[bool, str]:
+        if not SERVER_PYTHON.is_file():
+            return False, "Native Windows Server environment not found. Click 'Install / Repair Server' first."
+
         model_path_raw = str(opts.get("model_path") or DEFAULT_MODEL_DIR).strip()
         self.server_model_path = model_path_raw
-        model_wsl = win_to_wsl_path(model_path_raw)
         port = int(opts.get("port", 8000))
         self.server_port = port
 
@@ -527,43 +534,50 @@ class LumineManager:
         pinned_embed_offload = bool(opts.get("pinned_embed_offload", True))
         kv_cache_dtype = str(opts.get("kv_cache_dtype") or "bf16").strip()
         idle_reset = int(opts.get("idle_reset_secs", 3600))
-        profile = str(opts.get("profile", "ampere"))
 
-        repo_wsl = win_to_wsl_path(str(REPO_ROOT))
-        use_ampere_script = profile in ("ampere", "3080ti")
-        script = "server/start_ampere.sh" if use_ampere_script else "server/start.sh"
-
-        extra_flags = []
-        if not use_ampere_script:
-            extra_flags.extend(["--idle-reset-secs", str(idle_reset)])
-        if mode == "instant":
-            extra_flags.append("--no-reasoning")
-        else:
-            extra_flags.append("--reasoning")
-
-        env_parts = [
-            f"MODEL_PATH={json.dumps(model_wsl)}",
-            f"PORT={port}",
-            f"MAX_LEN={max_len}",
-            f"MTP_KV_LEN={mtp_kv_len}",
-            f"ACTION_WINDOW_FRAMES={action_window}",
-            f"FORCE_THINKING_STEPS={force_thinking}",
-            f"REASONING_HISTORY_ROUNDS={history_rounds}",
-            f"REASONING_TEMPERATURE={reasoning_temp}",
-            f"KV_CACHE_DTYPE={kv_cache_dtype}",
-            f"PINNED_EMBED_OFFLOAD={'1' if pinned_embed_offload else '0'}",
+        cmd = [
+            str(SERVER_PYTHON),
+            "-m",
+            "sash.server",
+            "--port",
+            str(port),
+            "--idle-reset-secs",
+            str(idle_reset),
+            "--no-reasoning" if mode == "instant" else "--reasoning",
         ]
+
+        triton_cache = SERVER_CACHE_DIR / "triton"
+        xdg_cache = SERVER_CACHE_DIR / "xdg"
+        triton_cache.mkdir(parents=True, exist_ok=True)
+        xdg_cache.mkdir(parents=True, exist_ok=True)
+
+        env = os.environ.copy()
+        env.update({
+            "MODEL_PATH": model_path_raw,
+            "ATTENTION_BACKEND": "portable",
+            "MAX_LEN": str(max_len),
+            "MTP_KV_LEN": str(mtp_kv_len),
+            "ACTION_WINDOW_FRAMES": str(action_window),
+            "FORCE_THINKING_STEPS": str(force_thinking),
+            "REASONING_HISTORY_ROUNDS": str(history_rounds),
+            "REASONING_TEMPERATURE": str(reasoning_temp),
+            "KV_CACHE_DTYPE": kv_cache_dtype,
+            "PINNED_EMBED_OFFLOAD": "1" if pinned_embed_offload else "0",
+            "TRITON_CACHE_DIR": str(triton_cache),
+            "XDG_CACHE_HOME": str(xdg_cache),
+            "PYTHONUNBUFFERED": "1",
+        })
         if disable_reasoning_draft:
-            env_parts.append("REASONING_DRAFT_VOCAB=0")
-        bash_cmd = (
-            f"cd {json.dumps(repo_wsl)} && "
-            f"{' '.join(env_parts)} bash {script} {' '.join(extra_flags)}"
+            env["REASONING_DRAFT_VOCAB"] = "0"
+        return self.server_proc.start(
+            cmd,
+            cwd=SERVER_DIR,
+            env=env,
+            display_cmd=f"python -m sash.server --port {port} --idle-reset-secs {idle_reset} ({mode}, MODEL_PATH={model_path_raw})",
         )
-        cmd = ["wsl.exe", "-e", "bash", "-lc", bash_cmd]
-        return self.server_proc.start(cmd, display_cmd=f"wsl bash -lc \"{bash_cmd}\"")
 
     def stop_server(self) -> tuple[bool, str]:
-        return self.server_proc.stop(wsl_pkill_pattern="sash\\.server")
+        return self.server_proc.stop()
 
     def start_client(self, opts: dict[str, Any]) -> tuple[bool, str]:
         if not CLIENT_PYTHON.is_file():
@@ -625,22 +639,20 @@ class LumineManager:
         hf_repo = (repo_id or DEFAULT_HF_MODEL_REPO).strip()
         if not hf_repo:
             return False, "Hugging Face repo ID cannot be empty."
+        if not SERVER_PYTHON.is_file():
+            return False, "Install the Native Windows Server environment first (provides huggingface_hub)."
         dest = Path(target_dir).resolve() if target_dir else DEFAULT_MODEL_DIR
         dest.mkdir(parents=True, exist_ok=True)
-        dest_wsl = win_to_wsl_path(str(dest))
-        repo_wsl = win_to_wsl_path(str(REPO_ROOT))
         py_snippet = (
             "from huggingface_hub import snapshot_download; "
-            f"print('Downloading {hf_repo} -> {dest_wsl} ...', flush=True); "
-            f"snapshot_download(repo_id={hf_repo!r}, local_dir={dest_wsl!r}); "
+            f"print('Downloading {hf_repo} -> {str(dest)} ...', flush=True); "
+            f"snapshot_download(repo_id={hf_repo!r}, local_dir={str(dest)!r}); "
             "print('Model download complete!', flush=True)"
         )
-        bash_cmd = (
-            f"cd {json.dumps(repo_wsl)} && "
-            f"server/.venv/bin/python -c {json.dumps(py_snippet)}"
-        )
-        cmd = ["wsl.exe", "-e", "bash", "-lc", bash_cmd]
-        return self.setup_proc.start(cmd, display_cmd=f"Download {hf_repo} -> {dest}")
+        cmd = [str(SERVER_PYTHON), "-c", py_snippet]
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
+        return self.setup_proc.start(cmd, cwd=REPO_ROOT, env=env, display_cmd=f"Download {hf_repo} -> {dest}")
 
     def run_setup(self, target: str) -> tuple[bool, str]:
         if target == "client":
@@ -654,11 +666,15 @@ class LumineManager:
             ]
             return self.setup_proc.start(cmd, cwd=CLIENT_DIR, display_cmd="powershell -File client/install.ps1")
         if target == "server":
-            repo_wsl = win_to_wsl_path(str(REPO_ROOT))
-            script = "server/install_ampere.sh" if (SERVER_DIR / "install_ampere.sh").is_file() else "server/install.sh"
-            bash_cmd = f"cd {json.dumps(repo_wsl)} && bash {script}"
-            cmd = ["wsl.exe", "-e", "bash", "-lc", bash_cmd]
-            return self.setup_proc.start(cmd, display_cmd=f"wsl bash -lc \"{bash_cmd}\"")
+            cmd = [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(SERVER_DIR / "install_windows.ps1"),
+            ]
+            return self.setup_proc.start(cmd, cwd=SERVER_DIR, display_cmd="powershell -File server/install_windows.ps1")
         return False, f"Unknown setup target: {target}"
 
     def shutdown_all(self) -> None:
@@ -701,11 +717,44 @@ class RequestHandler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    def _check_host(self) -> bool:
+        host = (self.headers.get("Host") or "").strip().lower()
+        allowed = {f"127.0.0.1:{UI_PORT}", f"localhost:{UI_PORT}", f"{UI_HOST.lower()}:{UI_PORT}"}
+        if host not in allowed:
+            self._send_json({"error": "Forbidden host"}, status=HTTPStatus.FORBIDDEN)
+            return False
+        return True
+
+    def _check_api_auth(self) -> bool:
+        if not self._check_host():
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            allowed_origins = {
+                f"http://127.0.0.1:{UI_PORT}",
+                f"http://localhost:{UI_PORT}",
+                f"http://{UI_HOST.lower()}:{UI_PORT}",
+            }
+            if origin not in allowed_origins:
+                self._send_json({"error": "Forbidden origin"}, status=HTTPStatus.FORBIDDEN)
+                return False
+        tok = (self.headers.get("X-Lumine-Token") or "").strip()
+        if not secrets.compare_digest(tok, SESSION_TOKEN):
+            self._send_json({"error": "Invalid session token"}, status=HTTPStatus.FORBIDDEN)
+            return False
+        return True
+
     def do_GET(self) -> None:
+        if not self._check_host():
+            return
         path = self.path.split("?", 1)[0]
         if path == "/" or path == "/index.html":
-            html = (LAUNCHER_DIR / "index.html").read_bytes()
-            self._send_bytes("text/html; charset=utf-8", html)
+            html_text = (LAUNCHER_DIR / "index.html").read_text(encoding="utf-8")
+            html_text = html_text.replace("__LUMINE_TOKEN__", SESSION_TOKEN)
+            self._send_bytes("text/html; charset=utf-8", html_text.encode("utf-8"), no_store=True)
+            return
+
+        if path.startswith("/api/") and not self._check_api_auth():
             return
 
         if path == "/api/status":
@@ -748,6 +797,8 @@ class RequestHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        if not self._check_api_auth():
+            return
         path = self.path.split("?", 1)[0]
         data = self._read_json()
 
@@ -803,13 +854,41 @@ class RequestHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
 
+def _open_ui_window(url: str) -> None:
+    """Open the Control Panel in a standalone Edge/Chrome app window, or default browser."""
+    if os.name == "nt":
+        candidates = [
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft/Edge/Application/msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
+        ]
+        for exe in candidates:
+            if exe.is_file():
+                try:
+                    subprocess.Popen([str(exe), f"--app={url}"])
+                    return
+                except Exception:
+                    break
+        for name in ("msedge", "chrome"):
+            found = shutil.which(name)
+            if found:
+                try:
+                    subprocess.Popen([found, f"--app={url}"])
+                    return
+                except Exception:
+                    break
+    webbrowser.open(url)
+
+
 def main() -> None:
     server = ThreadingHTTPServer((UI_HOST, UI_PORT), RequestHandler)
     url = f"http://{UI_HOST}:{UI_PORT}"
     print(f"Lumine 2 Control Panel running at {url}", flush=True)
     print("Press Ctrl+C to stop the launcher and any running server/client.", flush=True)
     if "--no-browser" not in sys.argv:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.6, lambda: _open_ui_window(url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <meta name="lumine-token" content="__LUMINE_TOKEN__">
   <title>Lumine 2 — Control Panel</title>
   <style>
     :root {
@@ -449,7 +450,7 @@
     <header>
       <div class="title-group">
         <h1>Lumine 2 Control Panel</h1>
-        <p>12 GB+ GPU Quantized Server (WSL2) + Windows Real-Time Game Client</p>
+        <p>12 GB+ GPU Quantized Server + Real-Time Game Client (Native Windows)</p>
       </div>
       <div class="header-actions">
         <span id="toast" class="toast" role="status" aria-live="polite"></span>
@@ -497,13 +498,13 @@
       <!-- SERVER CARD -->
       <section class="card" aria-label="Inference Server">
         <div class="card-head">
-          <h2>1. Inference Server (WSL2)</h2>
+          <h2>1. Inference Server (Native Windows)</h2>
           <span class="pill"><span id="dot-server" class="dot"></span><span id="lbl-server-state">Stopped</span></span>
         </div>
 
         <div class="form-grid">
           <div class="field full">
-            <label for="model-path">Model Path (Windows or WSL path)</label>
+            <label for="model-path">Model Path</label>
             <input id="model-path" type="text" placeholder=".\model">
           </div>
 
@@ -828,8 +829,10 @@
       $("toast").textContent = msg || "";
     }
 
+    const SESSION_TOKEN = (document.querySelector('meta[name="lumine-token"]')?.content || "").trim();
+
     async function api(path, method = "GET", body = null) {
-      const opts = { method, headers: {} };
+      const opts = { method, headers: { "X-Lumine-Token": SESSION_TOKEN } };
       if (body !== null) {
         opts.headers["Content-Type"] = "application/json";
         opts.body = JSON.stringify(body);
@@ -1069,7 +1072,7 @@
     });
 
     $("btn-server-start").addEventListener("click", async () => {
-      setToast("Starting WSL2 inference server...");
+      setToast("Starting Native Windows inference server...");
       const res = await api("/api/server/start", "POST", {
         model_path: $("model-path").value,
         profile: $("server-profile").value,
@@ -1144,7 +1147,7 @@
     });
 
     $("btn-setup-server").addEventListener("click", async () => {
-      setToast("Running WSL server installer...");
+      setToast("Running Native Windows server installer...");
       const res = await api("/api/setup", "POST", { target: "server" });
       setToast(res.message);
       refreshStatus();

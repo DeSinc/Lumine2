@@ -230,7 +230,9 @@ __marimo__/
 .env.*
 !.env.example
 .venv/
+.venv-windows/
 .install-cache/
+.install-cache-windows/
 .vscode/
 .idea/
 .codex/

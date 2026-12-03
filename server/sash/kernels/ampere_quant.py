@@ -706,20 +706,33 @@ def int4w_bf16a_gemm(
 def _get_cuda_host_dev_ptr(tensor: torch.Tensor) -> int | None:
     """Return the GPU-accessible zero-copy device pointer for a pinned CPU tensor."""
     import ctypes
+    import os
+    from pathlib import Path
+
     if not tensor.is_pinned():
         return None
     cudart = None
-    for libname in ("libcudart.so", "libcudart.so.13", "libcudart.so.12"):
+    candidates: list[str] = []
+    if os.name == "nt":
+        torch_lib = Path(torch.__file__).resolve().parent / "lib"
+        if torch_lib.is_dir():
+            candidates.extend(str(p) for p in sorted(torch_lib.glob("cudart64_*.dll"), reverse=True))
+        candidates.extend(("cudart64_130.dll", "cudart64_12.dll", "cudart64_120.dll"))
+    else:
+        candidates.extend(("libcudart.so", "libcudart.so.13", "libcudart.so.12"))
+    for libname in candidates:
         try:
             cudart = ctypes.CDLL(libname)
             break
         except OSError:
             continue
-    if cudart is None:
+    if cudart is None and os.name != "nt":
         try:
             cudart = ctypes.CDLL(None)
         except OSError:
             return None
+    if cudart is None:
+        return None
     try:
         fn = cudart.cudaHostGetDevicePointer
         fn.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.c_uint]
