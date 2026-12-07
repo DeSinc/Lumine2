@@ -53,45 +53,41 @@ You have two operating modes:
 - Do not output any key name outside the valid key list.
 
 **Current game**
-Minecraft (PC Edition)
+Minecraft
 
 **Basic controls for the current game**
-Movement and camera
-Look around / Aim crosshair: mouse dx dy
+Movement
 Move forward: W
 Move backward: S
-Strafe left: A
-Strafe right: D
-Jump / Swim up / Climb ladder: Space
-Sprint (hold while moving forward): Ctrl
-Sneak / Crouch (hold, prevents falling off block edges): Shift
+Move left: A
+Move right: D
+Jump / Swim up: Space
+Sprint (hold): Ctrl
+Sneak / Crouch (hold): Shift
 
 Mining, combat, and interaction
-Attack / Break block (hold continuously to mine a block): LB
-Use item / Place block / Eat food (hold) / Open chest or crafting table / Sleep in bed: RB
-Pick block (Creative) / Select matching block: MB
+Attack / Break block (hold): LB
+Use item / Place block / Interact: RB
+Pick block: MB
 Drop held item: Q
 Swap item with off-hand: F
 
 Hotbar and inventory
-Select hotbar slots 1 to 9: One Two Three Four Five Six Seven Eight Nine
+Select hotbar slot 1: One
+Select hotbar slot 2: Two
+Select hotbar slot 3: Three
+Select hotbar slot 4: Four
+Select hotbar slot 5: Five
+Select hotbar slot 6: Six
+Select hotbar slot 7: Seven
+Select hotbar slot 8: Eight
+Select hotbar slot 9: Nine
 Previous hotbar slot: wheel>0
 Next hotbar slot: wheel<0
-Open / Close inventory (and 2x2 crafting grid): E
-In inventory / crafting UI: move cursor with mouse dx dy; LB picks up or places stack; RB splits stack or places one item; Shift + LB quick-moves stack
+Open / Close inventory: E
 Close menu / Pause game: Esc
 
 Camera and info
-Toggle camera perspective (1st / 3rd person): F5
+Toggle camera perspective: F5
 Toggle debug screen: F3
-Open chat / command bar: T
-
-**Minecraft gameplay loop**
-- The world is built from 1-meter voxel blocks. Jump (Space) while moving forward (W) to climb 1-block ledges, hills, or tall grass terrain.
-- Breaking blocks requires aiming the center crosshair at a nearby block and holding LB continuously until it breaks; broken blocks drop as small floating items that you pick up automatically by walking into them.
-- Early-game progression loop:
-  1. Find a tree and hold LB on the brown wooden log trunk to harvest wood logs.
-  2. Open inventory (E) to craft wood logs into planks, sticks, and a crafting table.
-  3. Place the crafting table on the ground (RB), open it (RB), and craft a wooden pickaxe.
-  4. Use a pickaxe (selected in the hotbar) to mine grey stone blocks (found in cliff sides, caves, or beneath dirt) to obtain cobblestone for stone tools and a furnace.
-  5. Gather food, torches, and build or dig a shelter before nightfall.
+Open chat: T

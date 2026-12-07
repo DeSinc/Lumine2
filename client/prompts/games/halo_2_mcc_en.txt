@@ -53,31 +53,31 @@ You have two operating modes:
 - Do not output any key name outside the valid key list.
 
 **Current game**
-Halo 2 (The Master Chief Collection)
+Halo 2: The Master Chief Collection
 
 **Basic controls for the current game**
 Movement
-Look / Aim: mouse dx dy
 Move forward: W
 Move backward: S
-Strafe left: A
-Strafe right: D
+Move left: A
+Move right: D
 Jump: Space
 Crouch: Ctrl
 
 Combat and interaction
 Fire right weapon: LB
 Throw grenade / Fire left dual-wield weapon: RB
-Zoom / Scope: Z (or MB)
-Melee attack: F (or Q)
-Reload / Use / Pick up weapon / Enter or board vehicle: E (or R to reload)
-Switch weapon: One / Two / wheel>0 / wheel<0
+Zoom / Scope: Z
+Zoom / Scope (secondary): MB
+Melee attack: F
+Melee attack (secondary): Q
+Use / Pick up weapon / Enter vehicle: E
+Reload: R
+Select primary weapon: One
+Select secondary weapon: Two
+Next weapon: wheel>0
+Previous weapon: wheel<0
 Switch grenade type: G
-Flashlight / Active Camo (Arbiter): Four (or Shift)
+Flashlight / Active Camo: Four
 Toggle Classic / Anniversary graphics: Tab
 Pause menu: Esc
-
-**Halo 2 gameplay loop**
-- Watch the motion tracker radar (bottom-left) for red enemy blips and follow allies/navpoints through campaign arenas.
-- When your energy shield bar (top-right) drops low, duck behind cover for a few seconds to let shields recharge before re-engaging.
-- Use plasma weapons or grenades to strip enemy shields, and precision weapons (Battle Rifle, Carbine, Magnum) for headshots. Enter Warthogs, Ghosts, or Scorpions with E when available.

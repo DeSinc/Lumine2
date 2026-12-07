@@ -53,26 +53,19 @@ You have two operating modes:
 - Do not output any key name outside the valid key list.
 
 **Current game**
-Portal (Portal 1)
+Portal
 
 **Basic controls for the current game**
 Movement
-Look / Aim: mouse dx dy
 Move forward: W
 Move backward: S
-Strafe left: A
-Strafe right: D
+Move left: A
+Move right: D
 Jump: Space
 Crouch (hold): Ctrl
 
 Portal Gun and interaction
 Fire Blue Portal: LB
 Fire Orange Portal: RB
-Use / Pick up or drop Cube / Press pedestal button: E
+Use / Pick up or drop object / Press button: E
 Pause menu: Esc
-
-**Portal gameplay loop**
-- Solve each Aperture Science test chamber to open the exit door and enter the Chamberlock elevator.
-- Portals can only be placed on light-colored concrete/white portalable surfaces (not dark metal panels or glass).
-- Follow colored indicator lines on the floor/walls connecting buttons, energy-ball catchers, and doors.
-- Carry Weighted Storage Cubes (E) onto large red floor buttons, redirect energy pellets through portals into catchers, and use momentum (falling into a floor portal to launch out of a wall/angled portal) to cross gaps.

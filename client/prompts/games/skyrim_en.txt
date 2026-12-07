@@ -57,11 +57,10 @@ The Elder Scrolls V: Skyrim
 
 **Basic controls for the current game**
 Movement and camera
-Look / Aim: mouse dx dy
 Move forward: W
 Move backward: S
-Strafe left: A
-Strafe right: D
+Move left: A
+Move right: D
 Jump: Space
 Sprint (hold): Alt
 Sneak (toggle): Ctrl
@@ -69,26 +68,28 @@ Toggle walk / run: Caps
 Toggle 1st / 3rd person camera: F
 
 Combat and interaction
-Right hand attack / cast spell (hold for power attack or bow draw): LB
+Right hand attack / cast spell: LB
 Left hand block / bash / cast spell: RB
 Draw / Sheathe weapons: R
-Shout / Racial Power: Z
-Activate / Talk / Loot / Open door / Pick up: E
+Shout / Racial power: Z
+Activate / Talk / Loot / Interact: E
 
 Menus and quick keys
-Character menu (Skills, Magic, Inventory, Map) / Exit menu: Tab
+Character menu / Exit menu: Tab
 Inventory: I
 Magic: P
 Map: M
-Quest Journal: J
+Quest journal: J
 Favorites menu: Q
-Hotkeys 1 to 8: One Two Three Four Five Six Seven Eight
+Hotkey 1: One
+Hotkey 2: Two
+Hotkey 3: Three
+Hotkey 4: Four
+Hotkey 5: Five
+Hotkey 6: Six
+Hotkey 7: Seven
+Hotkey 8: Eight
 Wait: T
 Quick save: F5
 Quick load: F9
 System menu: Esc
-
-**Skyrim gameplay loop**
-- Follow the active quest marker arrow on the top compass bar to reach towns, dungeons, and quest NPCs.
-- Talk to NPCs (E) and choose dialogue options to advance quests; loot defeated enemies and chests (E) for better gear, gold, and healing potions.
-- Watch Health (bottom center), Magicka (bottom left), and Stamina (bottom right); open Inventory (I) to drink healing potions or equip stronger weapons/armor when needed.
