@@ -71,26 +71,52 @@ def unpack_int4_g128(packed: torch.Tensor, scales: torch.Tensor, group_size: int
     return (q * s).to(torch.bfloat16)
 
 
-def quantize_int8_per_channel(w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Per-output-channel symmetric INT8 quantization for [N, K] linear weights."""
-    if not torch.isfinite(w).all():
-        raise ValueError("quantize_int8_per_channel: weight tensor contains inf/NaN")
-    w_f = w.float()
-    amax = w_f.abs().amax(dim=1).clamp(min=1e-12)
-    scale = (amax / 127.0).to(torch.float32)
-    q = torch.round(w_f / scale.unsqueeze(1)).clamp(-127, 127).to(torch.int8)
-    return q.contiguous(), scale.contiguous()
+def quantize_int8_per_channel(
+    w: torch.Tensor,
+    *,
+    chunk_rows: int = 16384,
+    out_device: torch.device | str | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Per-output-channel symmetric INT8 quantization for [N, K] linear weights.
+
+    Processes large tables (e.g. ``embed_tokens`` / ``lm_head``) in row chunks
+    to keep transient FP32 peak VRAM under ~300 MB on 12 GB GPUs.
+    """
+    n, k = w.shape
+    dst_dev = torch.device(out_device) if out_device is not None else w.device
+    if n <= chunk_rows and dst_dev == w.device:
+        if not torch.isfinite(w).all():
+            raise ValueError("quantize_int8_per_channel: weight tensor contains inf/NaN")
+        w_f = w.float()
+        amax = w_f.abs().amax(dim=1).clamp(min=1e-12)
+        scale = (amax / 127.0).to(torch.float32)
+        q = torch.round(w_f / scale.unsqueeze(1)).clamp(-127, 127).to(torch.int8)
+        return q.contiguous(), scale.contiguous()
+
+    q_out = torch.empty((n, k), dtype=torch.int8, device=dst_dev)
+    s_out = torch.empty((n,), dtype=torch.float32, device=dst_dev)
+    for start in range(0, n, chunk_rows):
+        end = min(start + chunk_rows, n)
+        chunk = w[start:end].to(device=dst_dev, dtype=torch.float32)
+        if not torch.isfinite(chunk).all():
+            raise ValueError("quantize_int8_per_channel: weight tensor contains inf/NaN")
+        amax = chunk.abs().amax(dim=1).clamp(min=1e-12)
+        scale = (amax / 127.0).to(torch.float32)
+        q_out[start:end].copy_(torch.round(chunk / scale.unsqueeze(1)).clamp(-127, 127).to(torch.int8))
+        s_out[start:end].copy_(scale)
+        del chunk
+    return q_out, s_out
 
 
-def quantize_int8_embedding(w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def quantize_int8_embedding(
+    w: torch.Tensor,
+    *,
+    chunk_rows: int = 16384,
+    out_device: torch.device | str | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Per-row symmetric INT8 quantization for [V, D] embedding tables."""
-    if not torch.isfinite(w).all():
-        raise ValueError("quantize_int8_embedding: embedding tensor contains inf/NaN")
-    w_f = w.float()
-    amax = w_f.abs().amax(dim=1).clamp(min=1e-12)
-    scale = (amax / 127.0).to(torch.float32)
-    q = torch.round(w_f / scale.unsqueeze(1)).clamp(-127, 127).to(torch.int8)
-    return q.contiguous(), scale.to(torch.bfloat16).contiguous()
+    q, scale = quantize_int8_per_channel(w, chunk_rows=chunk_rows, out_device=out_device)
+    return q, scale.to(torch.bfloat16).contiguous()
 
 
 def _best_group_scales_mse(w_group: torch.Tensor, mse_clip_steps: int = 20) -> torch.Tensor:
@@ -530,55 +556,6 @@ def _splitk_reduce_noscale_kernel(
     for k in tl.static_range(SPLIT_K):
         acc += tl.load(Part_ptr + k * (M * N) + m * N + offs_n, mask=mask, other=0.0)
     tl.store(Out_ptr + m * N + offs_n, acc.to(tl.bfloat16), mask=mask)
-
-
-@triton.jit
-def _int4w_bf16a_prefill_kernel(
-    X_ptr, W_ptr, S_ptr, Out_ptr,
-    M, N, K,
-    stride_xm, stride_xk,
-    stride_wn, stride_wk,
-    stride_sn, stride_sk,
-    stride_om, stride_on,
-    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr,
-):
-    """2D-tiled W4A16 g128 GEMM for M > 16 prefill without materializing BF16 weights."""
-    pid_m = tl.program_id(0)
-    pid_n = tl.program_id(1)
-    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
-    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
-    mask_m = offs_m < M
-    mask_n = offs_n < N
-    acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
-
-    num_groups = K // 128
-    x_base = X_ptr + offs_m[:, None] * stride_xm
-    w_base = W_ptr + offs_n[:, None] * stride_wn
-    s_base = S_ptr + offs_n * stride_sn
-    offs_b = tl.arange(0, 64)
-
-    for g in tl.range(0, num_groups):
-        kb = g * 64 + offs_b
-        k_even = kb * 2
-        k_odd = k_even + 1
-
-        p = tl.load(w_base + kb[None, :] * stride_wk, mask=mask_n[:, None], other=0x88)
-        sc = tl.load(s_base + g * stride_sk, mask=mask_n, other=1.0).to(tl.bfloat16)
-
-        w_lo = ((p & 0x0F).to(tl.int8) - 8).to(tl.bfloat16) * sc[:, None]
-        w_hi = (((p >> 4) & 0x0F).to(tl.int8) - 8).to(tl.bfloat16) * sc[:, None]
-
-        x_even = tl.load(x_base + k_even[None, :] * stride_xk, mask=mask_m[:, None], other=0.0)
-        x_odd = tl.load(x_base + k_odd[None, :] * stride_xk, mask=mask_m[:, None], other=0.0)
-
-        acc = tl.dot(x_even, tl.trans(w_lo), acc=acc, out_dtype=tl.float32)
-        acc = tl.dot(x_odd, tl.trans(w_hi), acc=acc, out_dtype=tl.float32)
-
-    tl.store(
-        Out_ptr + offs_m[:, None] * stride_om + offs_n[None, :] * stride_on,
-        acc.to(tl.bfloat16),
-        mask=mask_m[:, None] & mask_n[None, :],
-    )
 
 
 @triton.jit

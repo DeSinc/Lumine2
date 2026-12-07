@@ -589,7 +589,6 @@ def load_weights(path, tp_rank: int | None = None, tp_size: int | None = None):
     use_ampere = (ampere_mode != "off") and (
         ampere_mode in ("int8", "w4a16") or _ARCH_PROFILE.is_sm8x or pre_quant
     )
-    use_w4a16_mlp = use_ampere and (ampere_mode == "w4a16" or pre_quant)
     if use_ampere and tp_size != 1:
         raise NotImplementedError("Ampere INT8/W4A16 backend currently supports single-GPU TP_SIZE=1")
 
@@ -626,7 +625,13 @@ def load_weights(path, tp_rank: int | None = None, tp_size: int | None = None):
         return qw, sc.view(1, -1).contiguous()
 
     def has_prequant_int4(prefix: str) -> bool:
-        return pre_quant and (prefix + ".weight_packed") in sd
+        if not pre_quant:
+            return False
+        if (prefix + ".weight_packed") in sd:
+            return True
+        if (prefix + ".qweight") in sd:
+            return sd[prefix + ".qweight"].dtype == torch.uint8
+        return False
 
     def load_int4_linear(prefix: str):
         if pre_quant and (prefix + ".qweight") in sd:
@@ -658,9 +663,7 @@ def load_weights(path, tp_rank: int | None = None, tp_size: int | None = None):
             emb_q8 = sd[emb_prefix + ".weight_int8"].to(torch.int8).contiguous()
             emb_s8 = sd[emb_prefix + ".weight_scale"].reshape(-1).to(DTYPE).contiguous()
         else:
-            emb_wt = sd[emb_prefix + ".weight"].to(DTYPE).to(DEVICE)
-            emb_q8, emb_s8 = quantize_int8_per_channel(emb_wt)
-            del emb_wt
+            emb_q8, emb_s8 = quantize_int8_per_channel(sd[emb_prefix + ".weight"], out_device=DEVICE)
         w.embed_q8 = emb_q8.to(DEVICE)
         w.embed_s8 = emb_s8.reshape(-1).to(DTYPE).to(DEVICE).contiguous()
         w.embed = None
@@ -673,9 +676,7 @@ def load_weights(path, tp_rank: int | None = None, tp_size: int | None = None):
             w.lm_s = sd["lm_head.weight_scale"].to(torch.float32).view(1, -1).to(DEVICE).contiguous()
         else:
             lm_key = "lm_head.weight" if "lm_head.weight" in sd else "model.language_model.embed_tokens.weight"
-            lm_wt = sd[lm_key].to(DTYPE).to(DEVICE)
-            lm_q8, lm_s = quantize_int8_per_channel(lm_wt)
-            del lm_wt
+            lm_q8, lm_s = quantize_int8_per_channel(sd[lm_key], out_device=DEVICE)
             w.lm_q8 = lm_q8
             w.lm_s = lm_s.view(1, -1).contiguous()
         w.lm_fp8 = None
@@ -718,7 +719,11 @@ def load_weights(path, tp_rank: int | None = None, tp_size: int | None = None):
         lw.norm1 = t(lp + "input_layernorm.weight")
         lw.norm2 = t(lp + "post_attention_layernorm.weight")
         if use_ampere:
-            if use_w4a16_mlp:
+            mlp_is_int4 = has_prequant_int4(lp + "mlp.gate_proj") or (
+                ampere_mode == "w4a16"
+                and not (pre_quant and ((lp + "mlp.gate_proj.qweight") in sd or (lp + "mlp.gate_proj.weight_int8") in sd))
+            )
+            if mlp_is_int4:
                 gate_q4, gate_s4 = load_int4_linear(lp + "mlp.gate_proj")
                 up_q4,   up_s4   = load_int4_linear(lp + "mlp.up_proj")
                 lw.gateup_q4 = torch.cat([gate_q4, up_q4], dim=0).contiguous()

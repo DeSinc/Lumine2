@@ -83,6 +83,15 @@ class AmpereKernelTests(unittest.TestCase):
                 cos = F.cosine_similarity(out.float().flatten(), ref.float().flatten(), dim=0).item()
                 self.assertGreater(cos, 0.999, f"INT8 linear cosine low for M={m}, N={n}, K={k}: {cos}")
 
+    def test_chunked_int8_quant_matches_single_shot_bit_identically(self):
+        torch.manual_seed(7)
+        w_cpu = torch.randn(500, 128, dtype=torch.bfloat16)
+        w_gpu = w_cpu.cuda()
+        q_ref, s_ref = quantize_int8_per_channel(w_gpu, chunk_rows=1024)
+        q_chunk, s_chunk = quantize_int8_per_channel(w_cpu, chunk_rows=128, out_device="cuda")
+        self.assertTrue(torch.equal(q_chunk, q_ref))
+        self.assertTrue(torch.equal(s_chunk, s_ref))
+
     def test_int4_w4a16_decode_and_prefill_accuracy(self):
         torch.manual_seed(3)
         for n, k in ((24576, 4096), (4096, 12288), (256, 512)):
