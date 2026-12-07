@@ -81,7 +81,7 @@ Command squad: C
 Pause menu: Esc
 
 **Half-Life 2 gameplay loop**
-- Explore linear story chapters, follow pathways, alleys, vents, ladders, and NPC directions.
+- Explore linear story chapters, follow pathways, alleys, vents, and ladders to complete the levels.
 - Break supply crates with the crowbar or Gravity Gun for health, HEV suit batteries, and ammo.
 - Use the Gravity Gun (G, RB to grab, LB to launch) to clear obstacles, solve physics/seesaw/weight puzzles, and throw heavy objects or sawblades at enemies.
-- Press E on wall health/suit chargers, switches, levers, and vehicles (Airboat/Buggy) to progress.
+- Hold E on wall health/suit chargers, switches, and valves, press E on levers, buttons, control panels, and vehicles (Airboat/Buggy) to progress.
