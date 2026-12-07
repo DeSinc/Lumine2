@@ -78,8 +78,3 @@ Cycle weapons: wheel>0 / wheel<0
 Physics Gun (blue beam): hold LB to grab/move props; tap RB while holding to freeze prop in place; R to unfreeze; hold E + move mouse to rotate; wheel>0 / wheel<0 to push/pull
 Tool Gun: LB apply selected tool (Weld, Thruster, Wheel, Balloon, Rope, Remover, etc.); RB secondary action; R reload/clear
 Pause menu: Esc
-
-**Garry's Mod Sandbox gameplay loop**
-- Hold Q to open the Spawnmenu, click props (crates, barrels, plates, wheels, chairs, bathtubs) to spawn them in front of you, or select tools on the right sidebar (Weld, Thrusters, Wheels, Balloons, Rope) to attach parts together.
-- Use the Physics Gun to position and freeze props into creative contraptions, towers, vehicles, or ramps, then unfreeze or trigger thrusters and see what happens!
-- Use Z to undo mistakes and V to fly around in Noclip for a better building angle.
