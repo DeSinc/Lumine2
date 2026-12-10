@@ -14,6 +14,7 @@ import torch.nn.functional as F
 
 from sash.kernels import arch_profile as ap
 from sash.kernels.ampere_quant import (
+    PinnedInt8Embedding,
     embed_lookup_int8,
     fused_rms_norm_gated_bf16,
     int4w_bf16a_gemm,
@@ -101,8 +102,55 @@ class AmpereKernelTests(unittest.TestCase):
             for m in (1, 4, 17, 64, 920):
                 x = torch.randn(1, m, k, device="cuda", dtype=torch.bfloat16)
                 out = int4w_bf16a_gemm(x, wq, ws)
-                ref = F.linear(x.float(), w_deq).to(torch.bfloat16)
+                ref = F.linear(x, w_deq.to(torch.bfloat16))
                 torch.testing.assert_close(out.float(), ref.float(), rtol=0.02, atol=0.05)
+
+    def test_int8_prefill_outlier_resistance_and_m_gt_64(self):
+        torch.manual_seed(8)
+        n, k = 1024, 512
+        w = torch.randn(n, k, device="cuda", dtype=torch.bfloat16) * 0.05
+        wq, ws = quantize_int8_per_channel(w)
+        w_ref = (wq.float() * ws.unsqueeze(1)).to(torch.bfloat16)
+
+        # W8A16 prefill must stay accurate under strong RMSNorm-style outlier channels
+        x_out = torch.randn(1, 64, k, device="cuda", dtype=torch.bfloat16)
+        x_out[:, :, 0] *= 200.0
+        x_out[:, :, 17] *= 150.0
+        out_pf = int8_linear_w8a8(x_out, wq, ws)
+        ref_pf = F.linear(x_out, w_ref)
+        cos = F.cosine_similarity(out_pf.float().flatten(), ref_pf.float().flatten(), dim=0).item()
+        self.assertGreater(cos, 0.9999, f"W8A16 prefill drifted under outlier channels: cos={cos}")
+
+        # Direct int8w_bf16a_gemm must populate all rows for M > 64 (regression test)
+        for m in (65, 100):
+            x_big = torch.randn(1, m, k, device="cuda", dtype=torch.bfloat16)
+            out_big = int8w_bf16a_gemm(x_big, wq, ws)
+            ref_big = F.linear(x_big, w_ref)
+            torch.testing.assert_close(out_big.float(), ref_big.float(), rtol=0.02, atol=0.05)
+
+        # Prefill CUDA graph capture & replay (covers ViT graph capture path)
+        x_g = torch.randn(1, 64, k, device="cuda", dtype=torch.bfloat16)
+        b_g = torch.randn(n, device="cuda", dtype=torch.bfloat16) * 0.1
+        for _ in range(2):
+            _ = int8_linear_w8a8(x_g, wq, ws, bias=b_g)
+        torch.cuda.synchronize()
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            out_g = int8_linear_w8a8(x_g, wq, ws, bias=b_g)
+        x_g.normal_()
+        g.replay()
+        torch.cuda.synchronize()
+        torch.testing.assert_close(out_g, int8_linear_w8a8(x_g, wq, ws, bias=b_g), rtol=0, atol=0)
+
+    def test_pinned_int8_embedding_matches_gpu(self):
+        torch.manual_seed(9)
+        w_cpu = torch.randn(256, 512, dtype=torch.bfloat16)
+        q_cpu, s_cpu = quantize_int8_embedding(w_cpu)
+        pinned = PinnedInt8Embedding(q_cpu, s_cpu)
+        ids = torch.tensor([[0, 5, 127, 255]], dtype=torch.long, device="cuda")
+        out_pinned = embed_lookup_int8(ids, pinned, None)
+        out_gpu = embed_lookup_int8(ids, q_cpu.cuda(), s_cpu.cuda())
+        torch.testing.assert_close(out_pinned, out_gpu, rtol=0, atol=0)
 
     def test_gptq_reduces_output_mse_vs_rtn(self):
         torch.manual_seed(4)

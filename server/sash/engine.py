@@ -65,6 +65,7 @@ from sash.kernels.tp2_p2p import (
 from sash.kernels.sm89_fp8_gemm import SM89_F16ACC_WEIGHT_MAX, sm89_fp8_gemm
 from sash.kernels.vit_fp8 import vit_blocks_forward_fp8
 from sash.kernels.ampere_quant import (
+    PinnedInt8Embedding,
     embed_lookup_int8,
     fused_rms_norm_gated_bf16,
     int4w_bf16a_gemm,
@@ -656,6 +657,8 @@ def load_weights(path, tp_rank: int | None = None, tp_size: int | None = None):
 
     if use_ampere:
         emb_prefix = "model.language_model.embed_tokens"
+        use_pinned_emb = config.get_bool("PINNED_EMBED_OFFLOAD")
+        emb_target = "cpu" if use_pinned_emb else DEVICE
         if pre_quant and (emb_prefix + ".qweight") in sd:
             emb_q8 = sd[emb_prefix + ".qweight"].to(torch.int8).contiguous()
             emb_s8 = sd[emb_prefix + ".scale"].reshape(-1).to(DTYPE).contiguous()
@@ -663,9 +666,24 @@ def load_weights(path, tp_rank: int | None = None, tp_size: int | None = None):
             emb_q8 = sd[emb_prefix + ".weight_int8"].to(torch.int8).contiguous()
             emb_s8 = sd[emb_prefix + ".weight_scale"].reshape(-1).to(DTYPE).contiguous()
         else:
-            emb_q8, emb_s8 = quantize_int8_per_channel(sd[emb_prefix + ".weight"], out_device=DEVICE)
-        w.embed_q8 = emb_q8.to(DEVICE)
-        w.embed_s8 = emb_s8.reshape(-1).to(DTYPE).to(DEVICE).contiguous()
+            emb_q8, emb_s8 = quantize_int8_per_channel(sd[emb_prefix + ".weight"], out_device=emb_target)
+        if use_pinned_emb:
+            try:
+                w.embed_q8 = PinnedInt8Embedding(emb_q8, emb_s8)
+                w.embed_s8 = None
+                print(
+                    f"[sash] embed_tokens (INT8) offloaded to zero-copy pinned host RAM "
+                    f"({w.embed_q8.nbytes / 1e6:.1f} MB VRAM saved)",
+                    flush=True,
+                )
+            except Exception as exc:
+                print(f"[sash] pinned INT8 embed_tokens unavailable ({exc}); keeping on GPU", flush=True)
+                w.embed_q8 = emb_q8.to(DEVICE)
+                w.embed_s8 = emb_s8.reshape(-1).to(DTYPE).to(DEVICE).contiguous()
+            del emb_q8, emb_s8
+        else:
+            w.embed_q8 = emb_q8.to(DEVICE)
+            w.embed_s8 = emb_s8.reshape(-1).to(DTYPE).to(DEVICE).contiguous()
         w.embed = None
         w.norm = t("model.language_model.norm.weight")
         if pre_quant and "lm_head.qweight" in sd:
@@ -809,6 +827,16 @@ def load_weights(path, tp_rank: int | None = None, tp_size: int | None = None):
                 lw.in_split = (qkv_fp8.shape[0], z_fp8.shape[0], b_fp8.shape[0])
                 lw.out_fp8, lw.out_s  = q_col_shard(dp + "out_proj.weight")
         w.layers.append(lw)
+
+    w.ampere_quant_backend = (
+        ("w4a16" if any(
+            getattr(lw, "gateup_q4", None) is not None
+            or getattr(lw, "qkv_q4", None) is not None
+            or getattr(lw, "in_qkvz_q4", None) is not None
+            for lw in w.layers
+        ) else "int8")
+        if use_ampere else "off"
+    )
 
     # MTP head (FP8/INT8 projections, BF16 norms; attn & MLP sharded identically to trunk)
     mp = "mtp."
@@ -1941,7 +1969,11 @@ class GraphExecutor:
         mtp_decode_attn = f"{ATTENTION_BACKEND} ({flash_attn_with_kvcache.__module__})"
 
         decode_gemm = "fp8a_fp8w_fused" if arch.fused_fp8_decode else "fp8w_bf16a_triton"
-        if not _SUPPORTS_FP8_MM:
+        if getattr(self.w, "use_ampere_quant", False):
+            ab = getattr(self.w, "ampere_quant_backend", "int8")
+            mlp_tag = " + w4a16_mlp" if ab == "w4a16" else ""
+            fp8_gemm = f"ampere_{ab} (w8a16_triton_prefill{mlp_tag} / decode: int8w_bf16a_triton{mlp_tag})"
+        elif not _SUPPORTS_FP8_MM:
             fp8_gemm = f"unfused_dequant (no hardware FP8 MMA) / decode: {decode_gemm}"
         elif _use_tens_f32_fp8(128, 4096, 4096):
             fp8_gemm = (

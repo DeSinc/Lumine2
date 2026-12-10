@@ -1,12 +1,12 @@
-"""Ampere (SM86) INT8 (W8A8/W8A16) and group-128 INT4 (W4A16) quantization & Triton kernels.
+"""Ampere (SM80/SM86) INT8 (W8A16) and group-128 INT4 (W4A16) quantization & Triton kernels.
 
-Designed to run Lumine 2 (Qwen3.5-9B + ViT + MTP) on NVIDIA Ampere GPUs such as the
-RTX 3080 Ti (12 GB) without FP8 hardware support:
+Designed to run Lumine 2 (Qwen3.5-9B + ViT + MTP) on NVIDIA Ampere GPUs (A100,
+RTX 3090, RTX 3080 Ti) without FP8 hardware support:
   * Sensitive layers (Attn, GDN, ViT, MTP, lm_head, embed_tokens) use per-channel
-    symmetric INT8 (W8A8 via ``torch._int_mm`` for prefill/ViT, W8A16 Triton GEMV
-    for T<=16 decode).
-  * Bulk MLP layers (gate/up/down across 32 LLM layers) use symmetric INT4 with
-    group_size=128 packed as uint8 [N, K // 2] + bfloat16 [N, K // 128] scales,
+    symmetric INT8 weights with BF16 activations (W8A16): L2-swizzled fused Triton
+    GEMM for M >= 17 prefill/ViT and Split-K Triton GEMV for T <= 16 decode.
+  * Bulk MLP layers (gate/up/down across 32 LLM layers) optionally use symmetric INT4
+    with group_size=128 packed as uint8 [N, K // 2] + bfloat16 [N, K // 128] scales,
     quantized via Cholesky Inverse-Hessian GPTQ + MSE clipping.
 """
 from __future__ import annotations
@@ -236,103 +236,56 @@ def quantize_int4_g128_gptq(
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# § 2  Ampere INT8 Tensor Core W8A8 Linear (Prefill & ViT, M >= 17)
+# § 2  Ampere INT8 Tensor Core W8A16 Fused Prefill GEMM (Prefill & ViT, M >= 17)
 # ══════════════════════════════════════════════════════════════════════════════
 
 @triton.jit
-def _int8_quant_act_row_kernel(
-    X_ptr, Q_ptr, S_ptr,
-    stride_x, stride_q,
-    D: tl.constexpr,
-    BLOCK: tl.constexpr,
-):
-    row = tl.program_id(0)
-    xp = X_ptr + row * stride_x
-    qp = Q_ptr + row * stride_q
-
-    amax = 0.0
-    for off in range(0, D, BLOCK):
-        cols = off + tl.arange(0, BLOCK)
-        mask = cols < D
-        x = tl.load(xp + cols, mask=mask, other=0.0).to(tl.float32)
-        amax = tl.maximum(amax, tl.max(tl.abs(x), axis=0))
-
-    amax = tl.maximum(amax, 1e-12)
-    scale = amax / 127.0
-    inv_scale = 127.0 / amax
-    tl.store(S_ptr + row, scale)
-
-    for off in range(0, D, BLOCK):
-        cols = off + tl.arange(0, BLOCK)
-        mask = cols < D
-        x = tl.load(xp + cols, mask=mask, other=0.0).to(tl.float32)
-        v = x * inv_scale
-        r = tl.where(v >= 0.0, tl.floor(v + 0.5), tl.ceil(v - 0.5))
-        q = tl.clamp(r, -127.0, 127.0).to(tl.int8)
-        tl.store(qp + cols, q, mask=mask)
-
-
-def int8_quant_act_row(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Per-row dynamic symmetric INT8 activation quantization -> (q_int8 [M, K], scale [M, 1])."""
-    orig = x.shape
-    x2d = x.reshape(-1, orig[-1])
-    rows, D = x2d.shape
-    q = torch.empty((rows, D), dtype=torch.int8, device=x.device)
-    s = torch.empty((rows, 1), dtype=torch.float32, device=x.device)
-    BLOCK = min(1024, triton.next_power_of_2(D))
-    _int8_quant_act_row_kernel[(rows,)](
-        x2d, q, s,
-        x2d.stride(0), q.stride(0),
-        D=D, BLOCK=BLOCK,
-        num_warps=max(1, min(8, BLOCK // 128)),
-    )
-    return q.reshape(*orig[:-1], D), s
-
-
-@triton.jit
-def _int8_rescale_epilogue_kernel(
-    I32_ptr, SA_ptr, SW_ptr, BIAS_ptr, OUT_ptr,
-    M, N,
-    stride_i, stride_o,
+def _int8w_bf16a_prefill_kernel(
+    X_ptr, W_ptr, WS_ptr, BIAS_ptr, Out_ptr,
+    M, N, K,
+    stride_xm, stride_xk,
+    stride_wn, stride_wk,
+    stride_om, stride_on,
     HAS_BIAS: tl.constexpr,
-    BLOCK_N: tl.constexpr,
+    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr,
+    GROUP_M: tl.constexpr,
 ):
-    row = tl.program_id(0)
-    pid_n = tl.program_id(1)
-    cols = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
-    mask = cols < N
-    sa = tl.load(SA_ptr + row)
-    sw = tl.load(SW_ptr + cols, mask=mask, other=1.0)
-    val = tl.load(I32_ptr + row * stride_i + cols, mask=mask, other=0).to(tl.float32)
-    out = val * (sa * sw)
+    """L2-swizzled 2D-tiled W8A16 GEMM for prefill & ViT without activation quantization."""
+    pid = tl.program_id(0)
+    num_pid_m = tl.cdiv(M, BLOCK_M)
+    num_pid_n = tl.cdiv(N, BLOCK_N)
+    num_pid_in_group = GROUP_M * num_pid_n
+    group_id = pid // num_pid_in_group
+    first_pid_m = group_id * GROUP_M
+    group_size_m = tl.minimum(num_pid_m - first_pid_m, GROUP_M)
+    pid_m = first_pid_m + (pid % group_size_m)
+    pid_n = (pid % num_pid_in_group) // group_size_m
+
+    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+    mask_m = offs_m < M
+    mask_n = offs_n < N
+    acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+
+    x_base = X_ptr + offs_m[:, None] * stride_xm
+    w_base = W_ptr + offs_n[:, None] * stride_wn
+    for k_off in tl.range(0, K, BLOCK_K):
+        offs_k = k_off + tl.arange(0, BLOCK_K)
+        kmask = offs_k[None, :] < K
+        x = tl.load(x_base + offs_k[None, :] * stride_xk, mask=mask_m[:, None] & kmask, other=0.0)
+        w = tl.load(w_base + offs_k[None, :] * stride_wk, mask=mask_n[:, None] & kmask, other=0).to(tl.bfloat16)
+        acc = tl.dot(x, tl.trans(w), acc=acc, out_dtype=tl.float32)
+
+    ws = tl.load(WS_ptr + offs_n, mask=mask_n, other=1.0).to(tl.float32)
+    acc = acc * ws[None, :]
     if HAS_BIAS:
-        out += tl.load(BIAS_ptr + cols, mask=mask, other=0.0).to(tl.float32)
-    tl.store(OUT_ptr + row * stride_o + cols, out.to(tl.bfloat16), mask=mask)
-
-
-def int8_rescale_epilogue(
-    out_i32: torch.Tensor,
-    scale_a: torch.Tensor,
-    scale_w: torch.Tensor,
-    bias: torch.Tensor | None = None,
-) -> torch.Tensor:
-    """Rescale INT32 gemm output by per-row activation scale and per-channel weight scale -> BF16."""
-    m, n = out_i32.shape
-    out = torch.empty((m, n), dtype=torch.bfloat16, device=out_i32.device)
-    sw = scale_w.reshape(-1)
-    sa = scale_a.reshape(-1)
-    has_bias = bias is not None
-    b_ptr = bias if has_bias else out
-    BLOCK_N = 256
-    _int8_rescale_epilogue_kernel[(m, triton.cdiv(n, BLOCK_N))](
-        out_i32, sa, sw, b_ptr, out,
-        m, n,
-        out_i32.stride(0), out.stride(0),
-        HAS_BIAS=has_bias,
-        BLOCK_N=BLOCK_N,
-        num_warps=4,
+        b = tl.load(BIAS_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)
+        acc = acc + b[None, :]
+    tl.store(
+        Out_ptr + offs_m[:, None] * stride_om + offs_n[None, :] * stride_on,
+        acc.to(tl.bfloat16),
+        mask=mask_m[:, None] & mask_n[None, :],
     )
-    return out
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -349,7 +302,8 @@ def _int8w_bf16a_kernel(
 ):
     pid_n = tl.program_id(0)
     pid_k = tl.program_id(1)
-    offs_m = tl.arange(0, BLOCK_M)
+    pid_m = tl.program_id(2)
+    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
 
@@ -430,8 +384,9 @@ def int8w_bf16a_gemm(
     if m > 16:
         split_k = 1
 
+    grid_m = triton.cdiv(m, block_m)
     if split_k == 1:
-        _int8w_bf16a_kernel[(triton.cdiv(n, bn), 1)](
+        _int8w_bf16a_kernel[(triton.cdiv(n, bn), 1, grid_m)](
             x2d, w_int8, ws, out, m, n, k,
             x2d.stride(0), x2d.stride(1), w_int8.stride(0), w_int8.stride(1),
             BLOCK_M=block_m, BLOCK_N=bn, BLOCK_K=bk, SPLIT_K=1,
@@ -443,7 +398,7 @@ def int8w_bf16a_gemm(
         if part is None:
             part = torch.empty((split_k, m, n), dtype=torch.float32, device=x.device)
             _SPLITK_SCRATCH[skey] = part
-        _int8w_bf16a_kernel[(triton.cdiv(n, bn), split_k)](
+        _int8w_bf16a_kernel[(triton.cdiv(n, bn), split_k, grid_m)](
             x2d, w_int8, ws, part, m, n, k,
             x2d.stride(0), x2d.stride(1), w_int8.stride(0), w_int8.stride(1),
             BLOCK_M=block_m, BLOCK_N=bn, BLOCK_K=bk, SPLIT_K=split_k,
@@ -465,16 +420,35 @@ def int8_linear_w8a8(
     w_scale: torch.Tensor,
     bias: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Ampere INT8 linear dispatch: W8A8 via torch._int_mm for M >= 17, W8A16 Triton for M <= 16."""
+    """Ampere INT8 linear dispatch: W8A16 fused Triton prefill (M >= 17) + W8A16 decode (M <= 16).
+
+    Prefill dequantizes INT8 weights to BF16 inside the tensor-core loop with FP32
+    accumulation, preserving BF16 activations (zero outlier drift, zero scratch VRAM).
+    Function name is preserved for API compatibility.
+    """
     orig = x.shape
     k = orig[-1]
     m = x.numel() // k
     n = w_int8.shape[0]
-    if m >= 17 and (k % 8 == 0) and (n % 8 == 0) and (m % 1 == 0):
+    if m >= 17:
+        assert w_int8.dtype == torch.int8 and w_int8.is_contiguous() and w_int8.shape[1] == k
         x2d = x.reshape(m, k).contiguous()
-        x_q, sa = int8_quant_act_row(x2d)
-        out_i32 = torch._int_mm(x_q, w_int8.t())
-        out = int8_rescale_epilogue(out_i32, sa, w_scale, bias=bias)
+        ws = w_scale.reshape(-1)
+        out = torch.empty((m, n), dtype=torch.bfloat16, device=x.device)
+        has_bias = bias is not None
+        b_ptr = bias.reshape(-1) if has_bias else out
+        bm, bn, bk = 64, 128, 32
+        grid = (triton.cdiv(m, bm) * triton.cdiv(n, bn),)
+        _int8w_bf16a_prefill_kernel[grid](
+            x2d, w_int8, ws, b_ptr, out,
+            m, n, k,
+            x2d.stride(0), x2d.stride(1),
+            w_int8.stride(0), w_int8.stride(1),
+            out.stride(0), out.stride(1),
+            HAS_BIAS=has_bias,
+            BLOCK_M=bm, BLOCK_N=bn, BLOCK_K=bk, GROUP_M=8,
+            num_stages=4, num_warps=4,
+        )
         return out.reshape(*orig[:-1], n)
     return int8w_bf16a_gemm(x, w_int8, w_scale, bias=bias)
 
@@ -496,7 +470,8 @@ def _int4w_bf16a_decode_kernel(
     """Split-K W4A16 g128 GEMV/GEMM for M <= 16 using even/odd K split dot."""
     pid_n = tl.program_id(0)
     pid_k = tl.program_id(1)
-    offs_m = tl.arange(0, BLOCK_M)
+    pid_m = tl.program_id(2)
+    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     mask_n = offs_n < N
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
@@ -680,49 +655,6 @@ def int4w_bf16a_gemm(
 # § 5  INT8 Embedding Lookup & INT8 ViT Forward (Ampere SM86)
 # ══════════════════════════════════════════════════════════════════════════════
 
-def _get_cuda_host_dev_ptr(tensor: torch.Tensor) -> int | None:
-    """Return the GPU-accessible zero-copy device pointer for a pinned CPU tensor."""
-    import ctypes
-    import os
-    from pathlib import Path
-
-    if not tensor.is_pinned():
-        return None
-    cudart = None
-    candidates: list[str] = []
-    if os.name == "nt":
-        torch_lib = Path(torch.__file__).resolve().parent / "lib"
-        if torch_lib.is_dir():
-            candidates.extend(str(p) for p in sorted(torch_lib.glob("cudart64_*.dll"), reverse=True))
-        candidates.extend(("cudart64_130.dll", "cudart64_12.dll", "cudart64_120.dll"))
-    else:
-        candidates.extend(("libcudart.so", "libcudart.so.13", "libcudart.so.12"))
-    for libname in candidates:
-        try:
-            cudart = ctypes.CDLL(libname)
-            break
-        except OSError:
-            continue
-    if cudart is None and os.name != "nt":
-        try:
-            cudart = ctypes.CDLL(None)
-        except OSError:
-            return None
-    if cudart is None:
-        return None
-    try:
-        fn = cudart.cudaHostGetDevicePointer
-        fn.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.c_uint]
-        fn.restype = ctypes.c_int
-        dev_ptr = ctypes.c_void_p()
-        rc = fn(ctypes.byref(dev_ptr), ctypes.c_void_p(tensor.data_ptr()), 0)
-        if rc == 0 and dev_ptr.value:
-            return int(dev_ptr.value)
-    except Exception:
-        return None
-    return None
-
-
 class PinnedInt8Embedding:
     """Zero-copy pinned host INT8 embedding table (~1.0 GB saved from GPU VRAM).
 
@@ -732,13 +664,22 @@ class PinnedInt8Embedding:
     """
 
     def __init__(self, q_cpu: torch.Tensor, s_cpu: torch.Tensor) -> None:
-        self.q_host = q_cpu.to(torch.int8).contiguous().pin_memory()
-        self.s_host = s_cpu.to(torch.bfloat16).contiguous().pin_memory()
+        from sash.kernels.pinned_embed import get_cuda_host_dev_ptr
+
+        self.q_host = q_cpu.detach().to(device="cpu", dtype=torch.int8).contiguous().pin_memory()
+        self.s_host = s_cpu.detach().to(device="cpu", dtype=torch.bfloat16).contiguous().pin_memory()
         self.vocab_size, self.hidden_size = self.q_host.shape
-        self.q_dev_ptr = _get_cuda_host_dev_ptr(self.q_host)
-        self.s_dev_ptr = _get_cuda_host_dev_ptr(self.s_host)
+        self.q_dev_ptr = get_cuda_host_dev_ptr(self.q_host)
+        self.s_dev_ptr = get_cuda_host_dev_ptr(self.s_host)
         if self.q_dev_ptr is None or self.s_dev_ptr is None:
             raise RuntimeError("cudaHostGetDevicePointer unavailable for pinned embed_tokens")
+
+    @property
+    def nbytes(self) -> int:
+        return (
+            self.q_host.numel() * self.q_host.element_size()
+            + self.s_host.numel() * self.s_host.element_size()
+        )
 
 
 @triton.jit
@@ -766,7 +707,7 @@ def embed_lookup_int8(
     """CUDA-graph-safe INT8 embedding gather + per-token BF16 scale."""
     if isinstance(embed_q, PinnedInt8Embedding):
         orig_shape = input_ids.shape
-        flat_ids = input_ids.reshape(-1)
+        flat_ids = input_ids.reshape(-1).contiguous()
         n_tok = flat_ids.numel()
         d = embed_q.hidden_size
         out = torch.empty((n_tok, d), dtype=torch.bfloat16, device=input_ids.device)
@@ -829,7 +770,7 @@ def vit_blocks_forward_int8(
     cos: torch.Tensor,
     sin: torch.Tensor,
 ) -> torch.Tensor:
-    """Execute the 27-layer ViT encoder using W8A8 INT8 linear projections + FA2."""
+    """Execute the 27-layer ViT encoder using W8A16 INT8 linear projections + FA2."""
     import torch.nn.functional as F
     from sash.kernels.attention_backend import flash_attn_func
     from sash.kernels.kernels import fused_add_bias_, fused_vit_qkv_bias_rope
