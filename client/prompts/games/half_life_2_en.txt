@@ -74,13 +74,6 @@ Flashlight: F
 Suit zoom: Z
 Switch to Gravity Gun: G
 Last weapon used: Q
-Next weapon: wheel>0
-Previous weapon: wheel<0
-Select weapon category 1: One
-Select weapon category 2: Two
-Select weapon category 3: Three
-Select weapon category 4: Four
-Select weapon category 5: Five
-Select weapon category 6: Six
-Command squad: C
+Weapon categories 1 to 6 (click LB to confirm selection): One Two Three Four Five Six
+Cycle weapons: wheel>0 / wheel<0
 Pause menu: Esc

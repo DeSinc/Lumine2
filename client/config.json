@@ -38,7 +38,7 @@
       "process_name": "javaw.exe"
     },
     "half_life_2_en": {
-      "instruction": "Progress through the Half-Life 2 campaign, fight enemies, solve puzzles, and follow the path forward",
+      "instruction": "Progress through the Half-Life 2 campaign, fight enemies, solve puzzles, and follow the path forward. Don't wait, just play. Don't listen to ambient dialogue, just continue pushing onwards with the game at all times. Press E to open doors and pick up and drop objects.",
       "handoff_release_keys": ["W", "A", "S", "D"],
       "process_name": "hl2.exe"
     },
