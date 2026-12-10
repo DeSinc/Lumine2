@@ -28,6 +28,7 @@ from sash.kernels.ampere_quant import (
 )
 from sash.kernels.kv_backend import ContigBF16Backend, make_kv_backend
 from sash.kernels.phase_draft_head import phase_adaptive_draft_head
+from sash.kernels.triton_jit_guard import arm_guard, reset_guard, snapshot
 
 HAS_CUDA = torch.cuda.is_available()
 
@@ -236,6 +237,73 @@ class AmpereKernelTests(unittest.TestCase):
         g.replay()
         torch.cuda.synchronize()
         torch.testing.assert_close(out_g, run_once(), rtol=0, atol=0)
+
+    def test_zero_post_warmup_jit_across_variable_m(self):
+        torch.manual_seed(10)
+        dev = torch.device("cuda")
+        # Use a Split-K decode shape (4096, 4096 for INT8; 4096, 12288 for INT4)
+        # and a non-Split-K shape (512, 512) to exercise all variable-M kernels.
+        w8_q, w8_s = quantize_int8_per_channel(torch.randn(512, 512, device=dev, dtype=torch.bfloat16) * 0.05)
+        w4_q, w4_s = quantize_int4_g128_gptq(torch.randn(512, 512, device=dev, dtype=torch.bfloat16) * 0.05, H=None)
+        w8_sk_q, w8_sk_s = quantize_int8_per_channel(torch.randn(4096, 4096, device=dev, dtype=torch.bfloat16) * 0.05)
+        w4_sk_q, w4_sk_s = quantize_int4_g128_gptq(torch.randn(4096, 12288, device=dev, dtype=torch.bfloat16) * 0.05, H=None)
+
+        # Warm up each variable-M kernel once on a non-multiple-of-16 M
+        x_pf = torch.randn(1, 23, 512, device=dev, dtype=torch.bfloat16)
+        _ = int8_linear_w8a8(x_pf, w8_q, w8_s, fp16_accum=False)
+        _ = int8_linear_w8a8(x_pf, w8_q, w8_s, fp16_accum=True)
+        _ = int4w_bf16a_gemm(x_pf, w4_q, w4_s, fp16_accum=True)
+
+        x_dec = torch.randn(1, 3, 512, device=dev, dtype=torch.bfloat16)
+        _ = int8w_bf16a_gemm(x_dec, w8_q, w8_s)
+        _ = int4w_bf16a_gemm(x_dec, w4_q, w4_s)
+        _ = int8w_bf16a_gemm(torch.randn(1, 3, 4096, device=dev, dtype=torch.bfloat16), w8_sk_q, w8_sk_s)
+        _ = int4w_bf16a_gemm(torch.randn(1, 3, 12288, device=dev, dtype=torch.bfloat16), w4_sk_q, w4_sk_s)
+        torch.cuda.synchronize()
+
+        arm_guard(strict=True)
+        try:
+            for m in (17, 32, 64, 905, 1024):
+                x = torch.randn(1, m, 512, device=dev, dtype=torch.bfloat16)
+                self.assertEqual(int8_linear_w8a8(x, w8_q, w8_s, fp16_accum=False).shape, (1, m, 512))
+                self.assertEqual(int8_linear_w8a8(x, w8_q, w8_s, fp16_accum=True).shape, (1, m, 512))
+                self.assertEqual(int4w_bf16a_gemm(x, w4_q, w4_s, fp16_accum=True).shape, (1, m, 512))
+            for m in (1, 2, 4, 16):
+                x = torch.randn(1, m, 512, device=dev, dtype=torch.bfloat16)
+                self.assertEqual(int8w_bf16a_gemm(x, w8_q, w8_s).shape, (1, m, 512))
+                self.assertEqual(int4w_bf16a_gemm(x, w4_q, w4_s).shape, (1, m, 512))
+                self.assertEqual(
+                    int8w_bf16a_gemm(torch.randn(1, m, 4096, device=dev, dtype=torch.bfloat16), w8_sk_q, w8_sk_s).shape,
+                    (1, m, 4096),
+                )
+                self.assertEqual(
+                    int4w_bf16a_gemm(torch.randn(1, m, 12288, device=dev, dtype=torch.bfloat16), w4_sk_q, w4_sk_s).shape,
+                    (1, m, 4096),
+                )
+            snap = snapshot()
+            self.assertEqual(snap["post_warmup_jit_compiles"], 0)
+            self.assertEqual(snap["post_warmup_new_specializations"], 0)
+        finally:
+            reset_guard()
+
+    def test_fp16acc_prefill_clamps_bf16_overflow_without_nan(self):
+        torch.manual_seed(11)
+        dev = torch.device("cuda")
+        n, k = 256, 512
+        # Include exact zero weights so unclamped BF16->FP16 overflow (inf * 0) would produce NaN.
+        w = torch.randn(n, k, device=dev, dtype=torch.bfloat16) * 0.05
+        w[:, 0:4] = 0.0
+        w8_q, w8_s = quantize_int8_per_channel(w)
+        w4_q, w4_s = quantize_int4_g128_gptq(w, H=None)
+
+        x = torch.randn(1, 32, k, device=dev, dtype=torch.bfloat16)
+        x[:, :, 0] = 1.0e5   # exceeds FP16 max (65504.0)
+        x[:, :, 1] = -1.0e5
+
+        out_i8 = int8_linear_w8a8(x, w8_q, w8_s, fp16_accum=True)
+        out_i4 = int4w_bf16a_gemm(x, w4_q, w4_s, fp16_accum=True)
+        self.assertTrue(torch.isfinite(out_i8).all(), "W8A16 FP16-accum produced non-finite output on BF16 > 65504")
+        self.assertTrue(torch.isfinite(out_i4).all(), "W4A16 FP16-accum produced non-finite output on BF16 > 65504")
 
 
 def benchmark_3080ti():

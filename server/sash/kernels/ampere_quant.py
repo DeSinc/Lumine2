@@ -252,7 +252,7 @@ def quantize_int4_g128_gptq(
 # § 2  Ampere INT8 Tensor Core W8A16 Fused Prefill GEMM (Prefill & ViT, M >= 17)
 # ══════════════════════════════════════════════════════════════════════════════
 
-@triton.jit
+@triton.jit(do_not_specialize=["M"])
 def _int8w_bf16a_prefill_kernel(
     X_ptr, W_ptr, WS_ptr, BIAS_ptr, Out_ptr,
     M, N, K,
@@ -301,7 +301,7 @@ def _int8w_bf16a_prefill_kernel(
     )
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["M"])
 def _int8w_fp16acc_prefill_kernel(
     X_ptr, W_ptr, WS_ptr, BIAS_ptr, Out_ptr,
     M, N, K,
@@ -335,7 +335,8 @@ def _int8w_fp16acc_prefill_kernel(
     for k_off in tl.range(0, K, BLOCK_K):
         offs_k = k_off + tl.arange(0, BLOCK_K)
         kmask = offs_k[None, :] < K
-        x = tl.load(x_base + offs_k[None, :] * stride_xk, mask=mask_m[:, None] & kmask, other=0.0).to(tl.float16)
+        x = tl.load(x_base + offs_k[None, :] * stride_xk, mask=mask_m[:, None] & kmask, other=0.0)
+        x = tl.clamp(x.to(tl.float32), -65504.0, 65504.0).to(tl.float16)
         w = tl.load(w_base + offs_k[None, :] * stride_wk, mask=mask_n[:, None] & kmask, other=0).to(tl.float16) * 0.0078125
         tile = tl.dot(x, tl.trans(w), out_dtype=tl.float16)
         acc += tile.to(tl.float32)
@@ -356,7 +357,7 @@ def _int8w_fp16acc_prefill_kernel(
 # § 3  Ampere INT8 Decode GEMV / GEMM (M <= 16, CUDA-graph safe)
 # ══════════════════════════════════════════════════════════════════════════════
 
-@triton.jit
+@triton.jit(do_not_specialize=["M"])
 def _int8w_bf16a_kernel(
     X_ptr, W_ptr, WS_ptr, Out_ptr,
     M, N, K,
@@ -409,7 +410,7 @@ def _int8w_bf16a_kernel(
         )
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["M"])
 def _splitk_reduce_scale_kernel(
     Part_ptr, WS_ptr, Out_ptr,
     M, N,
@@ -538,7 +539,7 @@ def int8_linear_w8a8(
 # § 4  Ampere W4A16 Group-128 Triton Kernels (Decode & Prefill, CUDA-graph safe)
 # ══════════════════════════════════════════════════════════════════════════════
 
-@triton.jit
+@triton.jit(do_not_specialize=["M"])
 def _int4w_bf16a_decode_kernel(
     X_ptr, W_ptr, S_ptr, Out_ptr,
     M, N, K,
@@ -598,7 +599,7 @@ def _int4w_bf16a_decode_kernel(
         )
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["M"])
 def _splitk_reduce_noscale_kernel(
     Part_ptr, Out_ptr,
     M, N,
@@ -686,7 +687,7 @@ def _unpack_int4_g128_scratch(
     return out
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["M"])
 def _fp16w_bf16a_fp16acc_gemm_kernel(
     X_ptr, W_ptr, Out_ptr,
     M, N, K,
@@ -718,7 +719,8 @@ def _fp16w_bf16a_fp16acc_gemm_kernel(
     for k_off in tl.range(0, K, BLOCK_K):
         offs_k = k_off + tl.arange(0, BLOCK_K)
         kmask = offs_k[None, :] < K
-        x = tl.load(x_base + offs_k[None, :] * stride_xk, mask=mask_m[:, None] & kmask, other=0.0).to(tl.float16)
+        x = tl.load(x_base + offs_k[None, :] * stride_xk, mask=mask_m[:, None] & kmask, other=0.0)
+        x = tl.clamp(x.to(tl.float32), -65504.0, 65504.0).to(tl.float16)
         w = tl.load(w_base + offs_k[None, :] * stride_wk, mask=mask_n[:, None] & kmask, other=0.0)
         tile = tl.dot(x, tl.trans(w), out_dtype=tl.float16)
         acc += tile.to(tl.float32)
