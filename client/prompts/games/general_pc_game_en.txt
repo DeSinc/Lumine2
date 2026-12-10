@@ -53,21 +53,42 @@ You have two operating modes:
 - Do not output any key name outside the valid key list.
 
 **Current game**
-General PC Game (adapt to the game shown on screen and follow any on-screen key prompts, HUD hints, and tutorials)
+General PC Game
 
 **Basic controls for the current game**
-Standard PC Controls (override with on-screen key prompts whenever shown)
-Move / Navigate: W A S D (or Arrow keys Up Down Left Right)
-Look / Aim / Cursor: mouse dx dy
-Jump / Confirm: Space
-Sprint / Dash / Run: Shift
-Crouch / Sneak: Ctrl or C
-Primary attack / Confirm / Click: LB
-Secondary action / Aim / Use / Back: RB
-Middle click / Alternate: MB
-Interact / Pick up / Talk: E or F
-Reload / Rotate / Action: R
-Drop / Ability / Secondary: Q
-Inventory / Menu / Map: Tab, I, M, or Esc
-Confirm / Select in menus: Enter or Space
-Hotbar / Quick slots: One Two Three Four Five Six Seven Eight Nine, or wheel>0 / wheel<0
+Movement
+Move forward: W
+Move backward: S
+Move left: A
+Move right: D
+Jump: Space
+Sprint: Shift
+Crouch: Ctrl
+Crouch (secondary): C
+
+Combat and interaction
+Primary action / Attack / Confirm: LB
+Secondary action / Aim / Cancel: RB
+Middle click: MB
+Interact: E
+Interact (secondary): F
+Reload: R
+Quick action / Drop: Q
+
+Menus and hotbar
+Inventory / Menu: Tab
+Inventory (secondary): I
+Map: M
+Confirm in menus: Enter
+Pause menu / Back: Esc
+Next slot: wheel>0
+Previous slot: wheel<0
+Hotbar slot 1: One
+Hotbar slot 2: Two
+Hotbar slot 3: Three
+Hotbar slot 4: Four
+Hotbar slot 5: Five
+Hotbar slot 6: Six
+Hotbar slot 7: Seven
+Hotbar slot 8: Eight
+Hotbar slot 9: Nine

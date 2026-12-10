@@ -32,9 +32,11 @@ class RetryBackoff:
         return max(0.0, self.deadline - time.perf_counter())
 
 
-def _execute_batch(game, action, timing, release_keys, next_response=None,
-                   handoff_grace_seconds=INPUT_HANDOFF_GRACE_SECONDS):
+def _execute_batch(game, action, timing, release_keys, next_response=None, *,
+                   handoff_grace_seconds=INPUT_HANDOFF_GRACE_SECONDS,
+                   continuity=None, next_requested_at=0.0, predicted_latency=0.0):
     def successor_ready():
+        game._check_realtime_input()
         # While the next batch is still being inferred, release_keys (movement,
         # from config.json) stop at the boundary. Other held inputs may bridge a
         # short inference delay, without replaying mouse movement or actions.
@@ -62,24 +64,56 @@ def _execute_batch(game, action, timing, release_keys, next_response=None,
         _, next_action, record = next_response.result()
         return bool(next_action) and "error" not in record and not game.stop_event.is_set()
 
-    timing.update(action_started_at_unix=time.time(), action_started_monotonic=time.perf_counter())
+    batch_finished_at = None
+
+    def batch_completed():
+        nonlocal batch_finished_at
+        batch_finished_at = time.monotonic()
+        finished = time.perf_counter()
+        duration_ms = (finished - timing["action_started_monotonic"]) * 1000
+        timing.update(action_slices_finished_at_unix=time.time(), action_slices_finished_monotonic=finished,
+                      action_slices_duration_ms=duration_ms,
+                      action_overrun_ms=max(0.0, duration_ms - timing["action_target_duration_ms"]))
+
+    handoff = successor_ready
+    on_slice = None
+    if continuity is not None:
+        focus = game.continuity_focus()
+        observation = game.continuity_observation(continuity.settings.visual_feedback)
+        trace = {"model_frames": action, "executed_frames": [], "extension": None,
+                 "predicted_latency_ms": predicted_latency * 1000,
+                 "next_request_monotonic": next_requested_at if next_response is not None else None,
+                 "observation_monotonic": observation.captured_at if observation is not None else None,
+                 "reason": "action_interrupted"}
+        timing["action_continuity"] = trace
+        on_slice = trace["executed_frames"].append
+
+        def adaptive_handoff():
+            return continuity.handoff(game, action, next_response, next_requested_at, predicted_latency,
+                                      focus, observation, trace, batch_finished_at=batch_finished_at)
+
+        handoff = adaptive_handoff
+
+    timing.update(action_started_at_unix=time.time(), action_started_monotonic=time.perf_counter(),
+                  action_target_duration_ms=len(action) * game.action_duration * 1000)
     try:
-        game.step(action, keep_inputs=successor_ready)
+        game.step(action, keep_inputs=handoff, on_slice=on_slice, on_batch_complete=batch_completed)
     finally:
         timing.update(action_finished_at_unix=time.time(), action_finished_monotonic=time.perf_counter())
-        timing["action_target_duration_ms"] = len(action) * game.action_duration * 1000
-        timing["action_overrun_ms"] = max(0, (
-            timing["action_finished_monotonic"] - timing["action_started_monotonic"]
-        ) * 1000 - timing["action_target_duration_ms"])
 
 
 def run_loop(game, model_client, args, fout, *, system_prompt):
+    from lumine2_client.env.action_continuity import ActionContinuity, ContinuitySettings, LatencyEstimate
     from lumine2_client.env.mouse_guard import UserMouseGuard
     from lumine2_client.model.action_protocol import parse_output
     from lumine2_client.model.inference import infer_action, error_details, process_frame, cancelled_record
 
     instruction = args.instruction
-    user_mouse_pause_secs = max(0.0, float(getattr(args, "user_mouse_pause_ms", 750.0)) / 1000.0)
+    user_mouse_pause_secs = max(0.0, float(getattr(args, "user_mouse_pause_ms", 0.0)) / 1000.0)
+    settings = getattr(args, "action_continuity", ContinuitySettings())
+    continuity = ActionContinuity(settings, args.action_profile) if settings.mode == "adaptive" else None
+    latency = LatencyEstimate() if continuity is not None else None
+    requested_at = 0.0
 
     inference_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="general-game-inference")
     action_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="general-game-action")
@@ -108,9 +142,11 @@ def run_loop(game, model_client, args, fout, *, system_prompt):
             records.popleft()
 
     def submit_observation():
-        nonlocal requests
+        nonlocal requests, requested_at
         game._check_stop()
         obs, metadata = game.observe()
+        if continuity is not None:
+            requested_at = time.monotonic()
         observations[requests] = dict(metadata, request_queued_at_unix=time.time(), instruction=instruction)
         future = inference_executor.submit(
             infer_action, model_client, obs,
@@ -131,6 +167,9 @@ def run_loop(game, model_client, args, fout, *, system_prompt):
             active_record.update(active_timing)
             if "action_started_monotonic" in active_timing:
                 active_record["action_started_elapsed_ms"] = (active_timing["action_started_monotonic"] - started) * 1000
+            if "action_slices_finished_monotonic" in active_timing:
+                active_record["action_slices_finished_elapsed_ms"] = (
+                    active_timing["action_slices_finished_monotonic"] - started) * 1000
             if "action_finished_monotonic" in active_timing:
                 active_record["action_finished_elapsed_ms"] = (active_timing["action_finished_monotonic"] - started) * 1000
         active_record.update(action_status="executed",
@@ -143,6 +182,9 @@ def run_loop(game, model_client, args, fout, *, system_prompt):
         if received_at is None:
             received_at = record["inference_finished_monotonic"]
         record.update(observations.pop(record["observation_index"], {}))
+        if latency is not None and action and "error" not in record:
+            latency.observe(record.get("inference_latency_ms", 0.0) / 1000,
+                            reasoning_emitted=record.get("reasoning_emitted", False))
         record.update(
             response_elapsed_ms=(received_at - started) * 1000,
             action_status="inference_error" if "error" in record else "empty_action",
@@ -160,30 +202,26 @@ def run_loop(game, model_client, args, fout, *, system_prompt):
                 game._check_stop()
                 logger.check()
                 cur_pause = None
-                if not game.is_game_focused():
+                if not getattr(game, "is_game_focused", lambda: True)():
                     cur_pause = "game window unfocused"
-                elif not game.is_cursor_in_window():
+                elif not getattr(game, "is_cursor_in_window", lambda: True)():
                     cur_pause = "mouse cursor left game window"
                 elif mouse_guard.is_paused():
-                    cur_pause = f"user mouse takeover ({int(round(user_mouse_pause_secs * 1000))}ms idle wait)"
+                    pause_ms = int(round(user_mouse_pause_secs * 1000))
+                    cur_pause = f"user mouse takeover ({pause_ms}ms idle wait)"
 
                 if cur_pause is not None:
                     if pause_reason != cur_pause:
                         pause_reason = cur_pause
                         print(f"[Paused: {cur_pause}] Releasing inputs until clear...", flush=True)
                     if executing is not None:
-                        try:
-                            executing.result(timeout=0.3)
-                        except Exception:
-                            pass
+                        wait((executing,), timeout=0.3)
                         if executing.done():
-                            try:
-                                collect_action()
-                            except Exception:
-                                pass
+                            collect_action()
                             executing = None
                             active_record = None
-                    game._execute_no_op_action()
+                    if executing is None:
+                        game._execute_no_op_action()
                     if queued is not None:
                         _, qrec = queued
                         qrec["action_status"] = "discarded"
@@ -275,10 +313,13 @@ def run_loop(game, model_client, args, fout, *, system_prompt):
                     queued = None
                     game._check_stop()
                     active_timing = {}
+                    handoff = {} if latency is None else dict(continuity=continuity, next_requested_at=requested_at,
+                                                             predicted_latency=latency.seconds)
                     executing = action_executor.submit(
                         _execute_batch, game, action, active_timing,
                         args.handoff_release_keys, pending,
-                        getattr(args, "handoff_grace_ms", INPUT_HANDOFF_GRACE_SECONDS * 1000) / 1000.0)
+                        handoff_grace_seconds=getattr(args, "handoff_grace_ms", INPUT_HANDOFF_GRACE_SECONDS * 1000) / 1000.0,
+                        **handoff)
                     active_record["action_status"] = "executing"
 
                 flush_records()

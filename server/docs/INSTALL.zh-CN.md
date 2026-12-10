@@ -186,6 +186,15 @@ python -m sash.check_install --smoke
 - **RTX 50 系（SM120）**：使用 `sm120_fmha` FP8 TMA 预填充 + `portable` ViT/MTP/conv1d。
 - **RTX 40 系（SM89，如 RTX 4090 / 4080）**：自动使用 `fused_prefill_attn_fp8_paged`（SM89 原生 FP8 Tensor Core 分页预填充）+ `portable` ViT/MTP/conv1d。
 
+已安装 `uv` 时，在 `server/` 目录下打开 PowerShell，运行以下命令，将 `<path-to-model>` 替换为模型权重目录。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -ModelPath "<path-to-model>"
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -ServerHost 127.0.0.1 --idle-reset-secs 3600
+```
+
+安装脚本创建 `.venv-windows`，并在 GPU 自检成功后保存模型路径。启动时可用 `-ModelPath` 或 `MODEL_PATH` 覆盖。示例只监听本机。在可信局域网中，省略 `-ServerHost` 即可使用默认的 `0.0.0.0:8000`。如需手动安装，请按以下步骤操作。
+
 **1. 创建 Python 3.13 环境并安装依赖**（在 `server/` 目录的 PowerShell 中执行）：
 
 ```powershell
@@ -232,7 +241,7 @@ python -m unittest tests.test_portable_kernels tests.test_paged_kv tests.test_co
 **3. 在 Windows 上直接启动服务：**
 
 ```powershell
-$env:MODEL_PATH = "D:\models\Lumine2"
+$env:MODEL_PATH = "<path-to-model>"
 # 16 GB 显卡与游戏同跑时，建议同时设置：$env:MAX_LEN = "32768"
 python -m sash.server --port 8000 --idle-reset-secs 3600
 ```
@@ -242,10 +251,25 @@ python -m sash.server --port 8000 --idle-reset-secs 3600
 如需验证完整模型在预热后的零 Triton JIT 行为：
 
 ```powershell
-$env:MODEL_PATH = "D:\models\Lumine2"
+$env:MODEL_PATH = "<path-to-model>"
 $env:STRICT_NO_POST_WARMUP_JIT = "1"
 python -m sash.check_install --verify-warmup
 ```
+
+#### 在多 GPU Windows 主机上选择推理显卡
+
+如果一张显卡运行游戏，另一张显卡负责单卡推理，请在运行 Server 的 PowerShell 中通过 UUID 选择推理显卡。安装阶段需要运行 GPU 冒烟测试时，使用相同的选择。
+
+```powershell
+nvidia-smi --query-gpu=index,name,uuid --format=csv
+$env:CUDA_VISIBLE_DEVICES = Read-Host 'Inference GPU UUID (GPU-...)'
+$env:TP_SIZE = '1'
+python -m sash.server --host 127.0.0.1 --port 8000 --idle-reset-secs 3600
+```
+
+使用已安装的 Server 环境，并按上文设置 `MODEL_PATH`。指定显卡在 Server 进程内映射为 CUDA 设备 0。通过 `/health` 的 `gpu` 和 `gpu_uuid` 确认推理设备。
+
+Windows Client 负责采集游戏画面和发送键鼠输入。可在 **设置 → 系统 → 屏幕 → 显卡** 中为游戏可执行文件选择渲染显卡。游戏提供独立显卡设置或启动参数时，按需使用，并通过游戏的渲染日志或任务管理器的 **GPU 引擎** 列确认实际设备。
 
 <a id="installer-notes"></a>
 
@@ -257,6 +281,17 @@ python -m sash.check_install --verify-warmup
 模型必须已下载完整；省略 `--model-path` 时优先使用已保存路径，否则交互询问。路径与 CUDA 位置保存在本机 `.install-cache/launch.env`，不进入版本控制。安装脚本完成后退出，之后使用 `bash start.sh --idle-reset-secs 3600` 启动服务。
 
 若已有 CUDA Toolkit，可用 `CUDA_HOME=/usr/local/cuda-13.3 bash install.sh` 选择它。环境不符或依赖失败时脚本立即停止；修复后可以重新执行，不会删除已有环境。
+
+主机上有多张 NVIDIA 显卡时，请在运行安装脚本和每次启动前通过 UUID 选择推理显卡，使内核检查和 Server 使用同一张卡：
+
+```bash
+nvidia-smi --query-gpu=index,name,uuid,compute_cap,memory.total --format=csv
+export CUDA_VISIBLE_DEVICES=GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx   # 推理显卡的 UUID
+bash install.sh --model-path /path/to/model
+bash start.sh --idle-reset-secs 3600
+```
+
+请使用 UUID 而不是编号：`nvidia-smi` 按 PCI 总线顺序列出显卡，而 CUDA 默认把最快的显卡排在最前，同一张卡因此可能有两个不同的编号。指定显卡在 Server 进程内映射为 CUDA 设备 0；启动日志以及 `/health` 的 `gpu` 和 `gpu_uuid` 字段会给出实际使用的显卡。未指定时，安装脚本和 Server 使用 CUDA 设备 0。
 
 引导工具参考 [uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)与 [NVIDIA CUDA 安装说明](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/)。
 

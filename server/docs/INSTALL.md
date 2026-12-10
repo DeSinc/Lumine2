@@ -186,6 +186,15 @@ On Windows 10/11 (`x64`), you can install and run Server directly in **PowerShel
 - **RTX 50-series (SM120):** Uses `sm120_fmha` FP8 TMA prefill + `portable` ViT/MTP/conv1d.
 - **RTX 40-series (SM89, e.g. RTX 4090 / 4080):** Uses `fused_prefill_attn_fp8_paged` (native SM89 FP8 Tensor Core paged prefill) + `portable` ViT/MTP/conv1d.
 
+With `uv` installed, run these commands from `server/` in PowerShell. Replace `<path-to-model>` with your checkpoint directory.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -ModelPath "<path-to-model>"
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -ServerHost 127.0.0.1 --idle-reset-secs 3600
+```
+
+The installer creates `.venv-windows`, runs the GPU smoke test, and saves the model path on success. Override it with `-ModelPath` or `MODEL_PATH`. The example listens on localhost. For a trusted LAN, omit `-ServerHost` to use the default `0.0.0.0:8000`. For manual installation, follow the steps below.
+
 **1. Create a Python 3.13 environment and install dependencies** (run in PowerShell from `server/`):
 
 ```powershell
@@ -232,7 +241,7 @@ python -m unittest tests.test_portable_kernels tests.test_paged_kv tests.test_co
 **3. Start Server directly on Windows:**
 
 ```powershell
-$env:MODEL_PATH = "D:\models\Lumine2"
+$env:MODEL_PATH = "<path-to-model>"
 # On 16 GB GPUs sharing VRAM with a game, also set: $env:MAX_LEN = "32768"
 python -m sash.server --port 8000 --idle-reset-secs 3600
 ```
@@ -242,10 +251,25 @@ First launch compiles and caches Triton (and on SM120, CuTeDSL) kernels to disk 
 To verify zero post-warmup Triton JIT specializations against your model checkpoint:
 
 ```powershell
-$env:MODEL_PATH = "D:\models\Lumine2"
+$env:MODEL_PATH = "<path-to-model>"
 $env:STRICT_NO_POST_WARMUP_JIT = "1"
 python -m sash.check_install --verify-warmup
 ```
+
+#### Choose an inference GPU on a multi-GPU Windows PC
+
+To run the game on one GPU and single-GPU inference on another, select the inference GPU by UUID in the PowerShell that runs the server. Apply the same selection before any installation smoke test.
+
+```powershell
+nvidia-smi --query-gpu=index,name,uuid --format=csv
+$env:CUDA_VISIBLE_DEVICES = Read-Host 'Inference GPU UUID (GPU-...)'
+$env:TP_SIZE = '1'
+python -m sash.server --host 127.0.0.1 --port 8000 --idle-reset-secs 3600
+```
+
+Use the installed server environment and set `MODEL_PATH` as above. The selected GPU becomes CUDA device 0 inside the server. Compare the `gpu` and `gpu_uuid` fields in `/health` with the intended device.
+
+The Windows client captures the game window or display and sends input. Set the game's rendering adapter in **Settings → System → Display → Graphics** for the game executable. If the game provides its own adapter setting or launcher option, use it as needed. Verify the actual renderer in the game's graphics log or in Task Manager's **GPU engine** column.
 
 <a id="installer-notes"></a>
 
@@ -257,6 +281,17 @@ The script checks the NVIDIA GPU, installs build tools and a missing CUDA Toolki
 Download the complete checkpoint first. Without `--model-path`, the installer uses a saved path or asks interactively. Model and CUDA paths are saved locally in `.install-cache/launch.env`, excluded from version control. The installer exits when setup is complete. Start Server separately with `bash start.sh --idle-reset-secs 3600`.
 
 Select an existing CUDA Toolkit with `CUDA_HOME=/usr/local/cuda-13.3 bash install.sh`. An incompatible environment or dependency failure stops the installer immediately. Fix the issue and rerun; existing environments are not deleted.
+
+On a host with more than one NVIDIA GPU, select the inference GPU by UUID before the installer and before every start, so that the kernel checks and the server use the same card:
+
+```bash
+nvidia-smi --query-gpu=index,name,uuid,compute_cap,memory.total --format=csv
+export CUDA_VISIBLE_DEVICES=GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx   # the inference GPU's UUID
+bash install.sh --model-path /path/to/model
+bash start.sh --idle-reset-secs 3600
+```
+
+Use the UUID, not an index: `nvidia-smi` lists GPUs in PCI bus order, while CUDA puts the fastest GPU first by default, so the same card can have two different numbers. The selected GPU becomes CUDA device 0 inside the server; the startup log and the `gpu` and `gpu_uuid` fields of `/health` name the card in use. Without a selection, the installer and the server use CUDA device 0.
 
 Bootstrap references: [uv installation](https://docs.astral.sh/uv/getting-started/installation/) and [NVIDIA CUDA installation](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/).
 

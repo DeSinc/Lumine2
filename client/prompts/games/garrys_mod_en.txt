@@ -53,33 +53,34 @@ You have two operating modes:
 - Do not output any key name outside the valid key list.
 
 **Current game**
-Garry's Mod (Sandbox)
+Garry's Mod
 
 **Basic controls for the current game**
 Movement
-Look / Aim: mouse dx dy
 Move forward: W
 Move backward: S
-Strafe left: A
-Strafe right: D
+Move left: A
+Move right: D
 Jump: Space
 Crouch (hold): Ctrl
 Sprint (hold): Shift
-Toggle Noclip (fly through walls): V
+Toggle Noclip: V
 
-Sandbox building and tools
-Hold Spawnmenu (browse and click props, entities, vehicles, NPCs, and tools on the right): Q
-Hold Context Menu: C
-Undo last spawned item or constraint: Z
-Use / Enter vehicle / Interact: E
+Tools and interaction
+Primary action / Grab prop with Physics Gun / Apply tool: LB
+Secondary action / Freeze prop with Physics Gun: RB
+Reload / Unfreeze prop: R
+Use / Interact / Rotate held prop: E
 Flashlight: F
-Weapon slots 1 to 6 (click LB to equip): One Two Three Four Five Six
-Cycle weapons: wheel>0 / wheel<0
-Physics Gun (blue beam): hold LB to grab/move props; tap RB while holding to freeze prop in place; R to unfreeze; hold E + move mouse to rotate; wheel>0 / wheel<0 to push/pull
-Tool Gun: LB apply selected tool (Weld, Thruster, Wheel, Balloon, Rope, Remover, etc.); RB secondary action; R reload/clear
+Open Spawnmenu (hold): Q
+Open Context Menu (hold): C
+Undo last action: Z
+Next weapon / Push held prop: wheel>0
+Previous weapon / Pull held prop: wheel<0
+Select weapon slot 1: One
+Select weapon slot 2: Two
+Select weapon slot 3: Three
+Select weapon slot 4: Four
+Select weapon slot 5: Five
+Select weapon slot 6: Six
 Pause menu: Esc
-
-**Garry's Mod Sandbox gameplay loop**
-- Hold Q to open the Spawnmenu, click props (crates, barrels, plates, wheels, chairs, bathtubs) to spawn them in front of you, or select tools on the right sidebar (Weld, Thrusters, Wheels, Balloons, Rope) to attach parts together.
-- Use the Physics Gun to position and freeze props into creative contraptions, towers, vehicles, or ramps, then unfreeze or trigger thrusters and see what happens!
-- Use Z to undo mistakes and V to fly around in Noclip for a better building angle.

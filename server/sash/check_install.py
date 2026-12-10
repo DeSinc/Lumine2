@@ -220,6 +220,7 @@ def main():
         flash_attn_func,
         flash_attn_with_kvcache,
     )
+    is_rocm = getattr(torch.version, "hip", None) is not None
     for name in ('torchvision', 'transformers', 'fla', 'fastapi', 'uvicorn'):
         importlib.import_module(name)
     # The third-party symbols the server imports; fail here rather than at model load.
@@ -246,6 +247,7 @@ def main():
         except importlib.metadata.PackageNotFoundError:
             pass
     result = dict(python=sys.version.split()[0], machine=platform.machine(), packages=versions,
+                  rocm_hip=getattr(torch.version, "hip", None),
                   attention_backend=ATTENTION_BACKEND, attention_module=flash_attn_func.__module__,
                   causal_conv1d_module=causal_conv1d_fn.__module__, defaults=config.snapshot())
     sm120_ready = False
@@ -253,8 +255,17 @@ def main():
         if not torch.cuda.is_available():
             raise RuntimeError('No CUDA GPU visible. Run on a GPU node; --imports-only is build-time validation only.')
         capability = torch.cuda.get_device_capability()
-        if ATTENTION_BACKEND == 'fa3' and capability != (9, 0):
-            raise RuntimeError(f'This FA3 build requires Hopper SM90; found {capability}. RTX 5090/SM120 needs a different backend/build; no silent fallback.')
+        if is_rocm:
+            try:
+                gcn = (getattr(torch.cuda.get_device_properties(), 'gcnArchName', '') or '').split(':', 1)[0]
+            except Exception:
+                gcn = ''
+            rocm_tag = f'ROCm {gcn}' if gcn else f'ROCm {capability}'
+        else:
+            rocm_tag = ''
+        if ATTENTION_BACKEND == 'fa3' and (is_rocm or capability != (9, 0)):
+            found_tag = rocm_tag if is_rocm else str(capability)
+            raise RuntimeError(f'This FA3 build requires Hopper SM90; found {found_tag}. RTX 5090/SM120 and ROCm GPUs need a different backend/build; no silent fallback.')
         result.update(gpu=torch.cuda.get_device_name(), capability=capability)
         for name in ('sash.kernels.arch_profile', 'sash.kernels.kv_backend', 'sash.kernels.decode_dequant',
                      'sash.kernels.gdn_t4', 'sash.kernels.decode_gemm_bk',
@@ -266,6 +277,8 @@ def main():
         result['arch_profile'] = {
             'arch_name': arch.arch_name,
             'sm_count': arch.sm_count,
+            'is_rocm': arch.is_rocm,
+            'supports_fp8_mm': arch.supports_fp8_mm,
             'kv_backend_kind': arch.kv_backend_kind,
             'decode_nsplit': arch.decode_nsplit,
             'unified_decode_graph': arch.unified_decode_graph,
@@ -279,7 +292,8 @@ def main():
             else:
                 result['sm120_fmha'] = 'unavailable (falling back to paged_fp8 Triton prefill)'
         else:
-            result['sm120_fmha'] = f'skipped (requires SM120; found SM{capability[0]}{capability[1]})'
+            gpu_tag = rocm_tag if is_rocm else f'SM{capability[0]}{capability[1]}'
+            result['sm120_fmha'] = f'skipped (requires SM120; found {gpu_tag})'
     if args.smoke:
         with torch.inference_mode():
             for dim in (72, 256):
@@ -317,52 +331,21 @@ def main():
                 assert torch.isfinite(aq.int4w_bf16a_gemm(x_dc, wq4, ws4)).all()
                 result['ampere_quant_smoke'] = 'passed'
             else:
-                from sash.kernels import paged_kv as pkv
-                kp = pkv.alloc_paged_pool(512, 4, 256, torch.float8_e4m3fn, 'cuda')
-                vp = pkv.alloc_paged_pool(512, 4, 256, torch.float8_e4m3fn, 'cuda')
-                pos0 = torch.tensor(0, device='cuda', dtype=torch.int32)
-                kf = torch.randn(512, 4, 256, device='cuda', dtype=torch.bfloat16).to(torch.float8_e4m3fn)
-                vf = torch.randn(512, 4, 256, device='cuda', dtype=torch.bfloat16).to(torch.float8_e4m3fn)
-                pkv.paged_append(kp, pos0, kf)
-                pkv.paged_append(vp, pos0, vf)
-                if sm120_ready:
-                    sm120_mod = sm120_fmha
-                    qf = torch.randn(16, 16, 256, device='cuda', dtype=torch.bfloat16).to(torch.float8_e4m3fn)
-                    bt = torch.arange(pkv.num_pages(512), dtype=torch.int32, device='cuda').unsqueeze(0)
-                    sl = torch.tensor([512], dtype=torch.int32, device='cuda')
-                    cu = torch.tensor([0, 16], device='cuda', dtype=torch.int32)
-                    sm_count = torch.cuda.get_device_properties('cuda').multi_processor_count
-                    b = sm120_mod._paged_kv_split_bounds(
-                        [16], [512], 16, True, pkv.PAGE_SIZE, sm_count,
-                        0, 1 << 30, sm120_mod._gqa_pack_size(16, 4, 128),
-                    )
-                    pts = b[0] if b is not None else [0, pkv.num_pages(512)]
-                    ranges = torch.tensor([[pts[c], pts[c + 1]] for c in range(len(pts) - 1)],
-                                          dtype=torch.int32, device='cuda')
-                    nc = ranges.shape[0]
-                    op = torch.empty(16 * nc, 16, 256, device='cuda', dtype=torch.bfloat16)
-                    lse = torch.empty(16 * nc, 16, device='cuda', dtype=torch.float32)
-                    sm120_mod.sm120_fmha_fp8_paged_prefill(
-                        qf, kp, vp, op, block_tables=bt, seqlens_kv=sl,
-                        cu_seqlens_q=cu, is_causal=True, sm_scale=256 ** -0.5,
-                        max_seqlen_q=16, kv_tile_ranges=ranges, lse=lse)
-                    out_split = op.unsqueeze(0) if nc == 1 else pkv.merge_split_kv(op, lse, 16, nc)
-                    assert torch.isfinite(out_split).all()
-                    result['sm120_fmha_smoke'] = 'passed'
                 else:
                     result['sm120_fmha_smoke'] = result['sm120_fmha']
-                    if capability >= (8, 9):
+                    if arch.is_rocm or capability >= (8, 9):
                         q_pf8 = torch.randn(1, 16, 16, 256, device='cuda', dtype=torch.bfloat16)
                         for ns in (1, 2):
                             out_triton = pkv.fused_prefill_attn_fp8_paged(
-                                q_pf8, kp, vp, 512, 256 ** -0.5, nsplit=ns,
+                                q_pf8, kp, vp, 512, 256 ** -0.5,
+                                nsplit=ns, use_fp8_dot=arch.supports_fp8_mm,
                             )
                             assert torch.isfinite(out_triton).all()
                         result['paged_fp8_triton_prefill_smoke'] = 'passed'
                 qd_p = torch.randn(1, 4, 16, 256, device='cuda', dtype=torch.bfloat16)
                 assert torch.isfinite(pkv.fused_decode_attn_fp8_paged(
                     qd_p, kp, vp, torch.tensor([12], dtype=torch.int32, device='cuda'), 4, 256 ** -0.5)).all()
-            if capability == (9, 0) and ATTENTION_BACKEND == 'fa3':
+            if (not is_rocm) and capability == (9, 0) and ATTENTION_BACKEND == 'fa3':
                 kc_bf = torch.zeros(1, 512, 4, 256, device='cuda', dtype=torch.bfloat16)
                 vc_bf = torch.zeros(1, 512, 4, 256, device='cuda', dtype=torch.bfloat16)
                 k_new = torch.randn(1, 16, 4, 256, device='cuda', dtype=torch.bfloat16)

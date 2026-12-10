@@ -57,31 +57,30 @@ Half-Life 2
 
 **Basic controls for the current game**
 Movement
-Look / Aim: mouse dx dy
 Move forward: W
 Move backward: S
-Strafe left: A
-Strafe right: D
+Move left: A
+Move right: D
 Jump: Space
 Crouch (hold): Ctrl
 Sprint (hold): Shift
 
 Combat and interaction
 Primary fire / Swing crowbar / Punt with Gravity Gun: LB
-Secondary / Alt fire / Pull & hold object with Gravity Gun: RB
+Secondary fire / Pull and hold with Gravity Gun: RB
 Reload: R
-Use / Open door / Press button / Pick up object / Enter vehicle: E
+Use / Interact / Pick up object / Enter vehicle: E
 Flashlight: F
-Suit Zoom: Z
-Gravity Gun quick switch: G
+Suit zoom: Z
+Switch to Gravity Gun: G
 Last weapon used: Q
-Weapon categories 1 to 6 (click LB to confirm selection): One Two Three Four Five Six
-Cycle weapons: wheel>0 / wheel<0
+Next weapon: wheel>0
+Previous weapon: wheel<0
+Select weapon category 1: One
+Select weapon category 2: Two
+Select weapon category 3: Three
+Select weapon category 4: Four
+Select weapon category 5: Five
+Select weapon category 6: Six
 Command squad: C
 Pause menu: Esc
-
-**Half-Life 2 gameplay loop**
-- Explore linear story chapters, follow pathways, alleys, vents, ladders, and NPC directions.
-- Break supply crates with the crowbar or Gravity Gun for health, HEV suit batteries, and ammo.
-- Use the Gravity Gun (G, RB to grab, LB to launch) to clear obstacles, solve physics/seesaw/weight puzzles, and throw heavy objects or sawblades at enemies.
-- Press E on wall health/suit chargers, switches, levers, and vehicles (Airboat/Buggy) to progress.

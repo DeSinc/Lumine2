@@ -142,6 +142,7 @@ def phase_adaptive_draft_head(x, full_w, full_scale, short_w, short_scale,
     profile = get_arch_profile(x.device)
     block_h = profile.draft_block_h
     use_fp16 = profile.draft_use_fp16
+    n_stages = 2 if profile.is_rocm else 3
     _phase_draft_kernel[(triton.cdiv(max_n, 64),)](
         x2d, rw, rs, rids, short_w, short_scale, short_ids, reasoning_phase, out,
         float(reason_temp), float(action_temp),
@@ -149,5 +150,5 @@ def phase_adaptive_draft_head(x, full_w, full_scale, short_w, short_scale,
         HAS_REASON_IDS=has_reason_short, COMPACT_REASON_OUT=compact_reason_out,
         H=hidden, BLOCK_M=16, BLOCK_N=64, BLOCK_H=block_h, USE_FP16=use_fp16,
         IS_INT8=is_int8,
-        num_warps=4, num_stages=3)
+        num_warps=4, num_stages=n_stages)
     return out.reshape(*x.shape[:-1], out_cols)
