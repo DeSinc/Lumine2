@@ -806,7 +806,7 @@
       setVal("kv-cache-dtype", "kv_cache_dtype");
       if (typeof st.pinned_embed_offload === "boolean") $("pinned-embed-offload").checked = st.pinned_embed_offload;
       if (typeof st.disable_reasoning_draft === "boolean") $("disable-reasoning-draft").checked = st.disable_reasoning_draft;
-      if (typeof st.fast_w8a8_prefill === "boolean") $("fast-w8a8_prefill").checked = st.fast_w8a8_prefill;
+      if (typeof st.fast_w8a8_prefill === "boolean") $("fast-w8a8-prefill").checked = st.fast_w8a8_prefill;
       if (st.client_lang) {
         $("client-lang").value = st.client_lang;
         renderGameOptions(st.client_lang, st.client_game || null, false);
@@ -1137,7 +1137,7 @@
         kv_cache_dtype: $("kv-cache-dtype").value,
         pinned_embed_offload: $("pinned-embed-offload").checked,
         disable_reasoning_draft: $("disable-reasoning-draft").checked,
-        fast_w8a8_prefill: $("fast-w8a8_prefill").checked,
+        fast_w8a8_prefill: $("fast-w8a8-prefill").checked,
       });
       setToast(res.message);
       refreshStatus();
