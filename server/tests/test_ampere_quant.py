@@ -101,9 +101,14 @@ class AmpereKernelTests(unittest.TestCase):
             w_deq = unpack_int4_g128(wq, ws).float()
             for m in (1, 4, 17, 64, 920):
                 x = torch.randn(1, m, k, device="cuda", dtype=torch.bfloat16)
-                out = int4w_bf16a_gemm(x, wq, ws)
                 ref = F.linear(x, w_deq.to(torch.bfloat16))
-                torch.testing.assert_close(out.float(), ref.float(), rtol=0.02, atol=0.05)
+                if m <= 16:
+                    out = int4w_bf16a_gemm(x, wq, ws)
+                    torch.testing.assert_close(out.float(), ref.float(), rtol=0.02, atol=0.05)
+                else:
+                    for fp16_acc in (False, True):
+                        out = int4w_bf16a_gemm(x, wq, ws, fp16_accum=fp16_acc)
+                        torch.testing.assert_close(out.float(), ref.float(), rtol=0.02, atol=0.05)
 
     def test_int8_prefill_outlier_resistance_and_m_gt_64(self):
         torch.manual_seed(8)
@@ -112,14 +117,15 @@ class AmpereKernelTests(unittest.TestCase):
         wq, ws = quantize_int8_per_channel(w)
         w_ref = (wq.float() * ws.unsqueeze(1)).to(torch.bfloat16)
 
-        # W8A16 prefill must stay accurate under strong RMSNorm-style outlier channels
+        # W8A16 prefill (both FP32-accum and SM86 segmented FP16-accum) must stay accurate under strong outlier channels
         x_out = torch.randn(1, 64, k, device="cuda", dtype=torch.bfloat16)
         x_out[:, :, 0] *= 200.0
         x_out[:, :, 17] *= 150.0
-        out_pf = int8_linear_w8a8(x_out, wq, ws)
         ref_pf = F.linear(x_out, w_ref)
-        cos = F.cosine_similarity(out_pf.float().flatten(), ref_pf.float().flatten(), dim=0).item()
-        self.assertGreater(cos, 0.9999, f"W8A16 prefill drifted under outlier channels: cos={cos}")
+        for fp16_acc in (False, True):
+            out_pf = int8_linear_w8a8(x_out, wq, ws, fp16_accum=fp16_acc)
+            cos = F.cosine_similarity(out_pf.float().flatten(), ref_pf.float().flatten(), dim=0).item()
+            self.assertGreater(cos, 0.9999, f"W8A16 prefill (fp16_accum={fp16_acc}) drifted under outlier channels: cos={cos}")
 
         # Direct int8w_bf16a_gemm must populate all rows for M > 64 (regression test)
         for m in (65, 100):
