@@ -20,8 +20,21 @@ GROUP_BYTES = GROUP_SIZE // 2  # 64 bytes per 128-element INT4 group
 
 # Persistent Split-K scratch buffers keyed by (split_k, m, n, device) for CUDA-graph safety.
 _SPLITK_SCRATCH: dict[tuple[int, int, int, torch.device], torch.Tensor] = {}
-# Reusable BF16 weight unpack buffer for M > 16 prefill (max 24576 * 4096 * 2B = 201 MB).
+# Reusable BF16/FP16 weight unpack buffer for M > 16 prefill (max 24576 * 4096 * 2B = 201 MB).
 _UNPACK_SCRATCH: dict[torch.device, torch.Tensor] = {}
+_SM86_DEVICE_CACHE: dict[int, bool] = {}
+
+
+def _is_sm86_device(device: torch.device) -> bool:
+    """True on consumer GeForce Ampere (SM86) where FP16->FP16 Tensor Cores are 2x BF16->FP32."""
+    if device.type != "cuda" or getattr(torch.version, "hip", None) is not None:
+        return False
+    idx = 0 if device.index is None else int(device.index)
+    cached = _SM86_DEVICE_CACHE.get(idx)
+    if cached is None:
+        cached = torch.cuda.get_device_capability(idx) == (8, 6)
+        _SM86_DEVICE_CACHE[idx] = cached
+    return cached
 
 # Decode (N, K) -> (BLOCK_N, num_stages, num_warps, SPLIT_K) tuned for SM86 (80 SMs)
 _INT8_DECODE_CONFIGS: dict[tuple[int, int], tuple[int, int, int, int]] = {
@@ -288,6 +301,57 @@ def _int8w_bf16a_prefill_kernel(
     )
 
 
+@triton.jit
+def _int8w_fp16acc_prefill_kernel(
+    X_ptr, W_ptr, WS_ptr, BIAS_ptr, Out_ptr,
+    M, N, K,
+    stride_xm, stride_xk,
+    stride_wn, stride_wk,
+    stride_om, stride_on,
+    HAS_BIAS: tl.constexpr,
+    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr,
+    GROUP_M: tl.constexpr,
+):
+    """L2-swizzled segmented FP16->FP16->FP32 W8A16 GEMM for 2x SM86 Tensor Core throughput."""
+    pid = tl.program_id(0)
+    num_pid_m = tl.cdiv(M, BLOCK_M)
+    num_pid_n = tl.cdiv(N, BLOCK_N)
+    num_pid_in_group = GROUP_M * num_pid_n
+    group_id = pid // num_pid_in_group
+    first_pid_m = group_id * GROUP_M
+    group_size_m = tl.minimum(num_pid_m - first_pid_m, GROUP_M)
+    pid_m = first_pid_m + (pid % group_size_m)
+    pid_n = (pid % num_pid_in_group) // group_size_m
+
+    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+    mask_m = offs_m < M
+    mask_n = offs_n < N
+    acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+
+    x_base = X_ptr + offs_m[:, None] * stride_xm
+    w_base = W_ptr + offs_n[:, None] * stride_wn
+    # Keep quantized weights scaled to [-1, 1] inside the K=64 FP16 dot so inner products stay well-scaled.
+    for k_off in tl.range(0, K, BLOCK_K):
+        offs_k = k_off + tl.arange(0, BLOCK_K)
+        kmask = offs_k[None, :] < K
+        x = tl.load(x_base + offs_k[None, :] * stride_xk, mask=mask_m[:, None] & kmask, other=0.0).to(tl.float16)
+        w = tl.load(w_base + offs_k[None, :] * stride_wk, mask=mask_n[:, None] & kmask, other=0).to(tl.float16) * 0.0078125
+        tile = tl.dot(x, tl.trans(w), out_dtype=tl.float16)
+        acc += tile.to(tl.float32)
+
+    ws = tl.load(WS_ptr + offs_n, mask=mask_n, other=1.0).to(tl.float32) * 128.0
+    acc = acc * ws[None, :]
+    if HAS_BIAS:
+        b = tl.load(BIAS_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)
+        acc = acc + b[None, :]
+    tl.store(
+        Out_ptr + offs_m[:, None] * stride_om + offs_n[None, :] * stride_on,
+        acc.to(tl.bfloat16),
+        mask=mask_m[:, None] & mask_n[None, :],
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # § 3  Ampere INT8 Decode GEMV / GEMM (M <= 16, CUDA-graph safe)
 # ══════════════════════════════════════════════════════════════════════════════
@@ -419,11 +483,13 @@ def int8_linear_w8a8(
     w_int8: torch.Tensor,
     w_scale: torch.Tensor,
     bias: torch.Tensor | None = None,
+    *,
+    fp16_accum: bool | None = None,
 ) -> torch.Tensor:
     """Ampere INT8 linear dispatch: W8A16 fused Triton prefill (M >= 17) + W8A16 decode (M <= 16).
 
-    Prefill dequantizes INT8 weights to BF16 inside the tensor-core loop with FP32
-    accumulation, preserving BF16 activations (zero outlier drift, zero scratch VRAM).
+    On GeForce SM86, uses segmented FP16-accum (K=64 promoted to FP32) for 2x Tensor Core
+    throughput while preserving BF16 activations (zero outlier drift, zero scratch VRAM).
     Function name is preserved for API compatibility.
     """
     orig = x.shape
@@ -437,18 +503,33 @@ def int8_linear_w8a8(
         out = torch.empty((m, n), dtype=torch.bfloat16, device=x.device)
         has_bias = bias is not None
         b_ptr = bias.reshape(-1) if has_bias else out
-        bm, bn, bk = 64, 128, 32
-        grid = (triton.cdiv(m, bm) * triton.cdiv(n, bn),)
-        _int8w_bf16a_prefill_kernel[grid](
-            x2d, w_int8, ws, b_ptr, out,
-            m, n, k,
-            x2d.stride(0), x2d.stride(1),
-            w_int8.stride(0), w_int8.stride(1),
-            out.stride(0), out.stride(1),
-            HAS_BIAS=has_bias,
-            BLOCK_M=bm, BLOCK_N=bn, BLOCK_K=bk, GROUP_M=8,
-            num_stages=4, num_warps=4,
-        )
+        use_fp16 = _is_sm86_device(x.device) if fp16_accum is None else fp16_accum
+        if use_fp16:
+            bm, bn, bk = 64, 128, 64
+            grid = (triton.cdiv(m, bm) * triton.cdiv(n, bn),)
+            _int8w_fp16acc_prefill_kernel[grid](
+                x2d, w_int8, ws, b_ptr, out,
+                m, n, k,
+                x2d.stride(0), x2d.stride(1),
+                w_int8.stride(0), w_int8.stride(1),
+                out.stride(0), out.stride(1),
+                HAS_BIAS=has_bias,
+                BLOCK_M=bm, BLOCK_N=bn, BLOCK_K=bk, GROUP_M=8,
+                num_stages=3, num_warps=4,
+            )
+        else:
+            bm, bn, bk = 64, 128, 32
+            grid = (triton.cdiv(m, bm) * triton.cdiv(n, bn),)
+            _int8w_bf16a_prefill_kernel[grid](
+                x2d, w_int8, ws, b_ptr, out,
+                m, n, k,
+                x2d.stride(0), x2d.stride(1),
+                w_int8.stride(0), w_int8.stride(1),
+                out.stride(0), out.stride(1),
+                HAS_BIAS=has_bias,
+                BLOCK_M=bm, BLOCK_N=bn, BLOCK_K=bk, GROUP_M=8,
+                num_stages=4, num_warps=4,
+            )
         return out.reshape(*orig[:-1], n)
     return int8w_bf16a_gemm(x, w_int8, w_scale, bias=bias)
 
@@ -541,8 +622,9 @@ def _unpack_int4_g128_to_bf16_kernel(
     stride_sn, stride_sk,
     stride_on, stride_ok,
     BLOCK_N: tl.constexpr,
+    OUT_FP16: tl.constexpr = False,
 ):
-    """Coalesced group-128 INT4 -> BF16 unpacker for fast cuBLAS prefill."""
+    """Coalesced group-128 INT4 -> BF16/FP16 unpacker for fast prefill."""
     pid_n = tl.program_id(0)
     g = tl.program_id(1)
     offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
@@ -555,14 +637,15 @@ def _unpack_int4_g128_to_bf16_kernel(
         mask=mask_n[:, None],
         other=0x88,
     )
+    out_tl = tl.float16 if OUT_FP16 else tl.bfloat16
     sc = tl.load(
         S_ptr + offs_n * stride_sn + g * stride_sk,
         mask=mask_n,
         other=1.0,
-    ).to(tl.bfloat16)
+    ).to(out_tl)
 
-    w_lo = ((p & 0x0F).to(tl.int8) - 8).to(tl.bfloat16) * sc[:, None]
-    w_hi = (((p >> 4) & 0x0F).to(tl.int8) - 8).to(tl.bfloat16) * sc[:, None]
+    w_lo = ((p & 0x0F).to(tl.int8) - 8).to(out_tl) * sc[:, None]
+    w_hi = (((p >> 4) & 0x0F).to(tl.int8) - 8).to(out_tl) * sc[:, None]
     w_128 = tl.interleave(w_lo, w_hi)
 
     offs_k = g * 128 + tl.arange(0, 128)
@@ -573,8 +656,13 @@ def _unpack_int4_g128_to_bf16_kernel(
     )
 
 
-def _unpack_int4_g128_scratch(w_packed: torch.Tensor, w_scale: torch.Tensor) -> torch.Tensor:
-    """Unpack uint8 [N, K // 2] + bfloat16 [N, K // 128] into a reused BF16 [N, K] buffer."""
+def _unpack_int4_g128_scratch(
+    w_packed: torch.Tensor,
+    w_scale: torch.Tensor,
+    *,
+    out_dtype: torch.dtype = torch.bfloat16,
+) -> torch.Tensor:
+    """Unpack uint8 [N, K // 2] + bfloat16 [N, K // 128] into a reused BF16/FP16 [N, K] buffer."""
     n, k_half = w_packed.shape
     k = k_half * 2
     need = n * k
@@ -583,7 +671,8 @@ def _unpack_int4_g128_scratch(w_packed: torch.Tensor, w_scale: torch.Tensor) -> 
     if buf is None or buf.numel() < need:
         buf = torch.empty((need,), dtype=torch.bfloat16, device=dev)
         _UNPACK_SCRATCH[dev] = buf
-    out = buf[:need].view(n, k)
+    is_fp16 = out_dtype == torch.float16
+    out = (buf.view(torch.float16) if is_fp16 else buf)[:need].view(n, k)
     bn = 16
     _unpack_int4_g128_to_bf16_kernel[(triton.cdiv(n, bn), k // GROUP_SIZE)](
         w_packed, w_scale, out, n,
@@ -591,15 +680,62 @@ def _unpack_int4_g128_scratch(w_packed: torch.Tensor, w_scale: torch.Tensor) -> 
         w_scale.stride(0), w_scale.stride(1),
         out.stride(0), out.stride(1),
         BLOCK_N=bn,
+        OUT_FP16=is_fp16,
         num_warps=4,
     )
     return out
+
+
+@triton.jit
+def _fp16w_bf16a_fp16acc_gemm_kernel(
+    X_ptr, W_ptr, Out_ptr,
+    M, N, K,
+    stride_xm, stride_xk,
+    stride_wn, stride_wk,
+    stride_om, stride_on,
+    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr,
+    GROUP_M: tl.constexpr,
+):
+    """L2-swizzled segmented FP16->FP16->FP32 GEMM for 2x SM86 Tensor Core throughput."""
+    pid = tl.program_id(0)
+    num_pid_m = tl.cdiv(M, BLOCK_M)
+    num_pid_n = tl.cdiv(N, BLOCK_N)
+    num_pid_in_group = GROUP_M * num_pid_n
+    group_id = pid // num_pid_in_group
+    first_pid_m = group_id * GROUP_M
+    group_size_m = tl.minimum(num_pid_m - first_pid_m, GROUP_M)
+    pid_m = first_pid_m + (pid % group_size_m)
+    pid_n = (pid % num_pid_in_group) // group_size_m
+
+    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+    mask_m = offs_m < M
+    mask_n = offs_n < N
+    acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+
+    x_base = X_ptr + offs_m[:, None] * stride_xm
+    w_base = W_ptr + offs_n[:, None] * stride_wn
+    for k_off in tl.range(0, K, BLOCK_K):
+        offs_k = k_off + tl.arange(0, BLOCK_K)
+        kmask = offs_k[None, :] < K
+        x = tl.load(x_base + offs_k[None, :] * stride_xk, mask=mask_m[:, None] & kmask, other=0.0).to(tl.float16)
+        w = tl.load(w_base + offs_k[None, :] * stride_wk, mask=mask_n[:, None] & kmask, other=0.0)
+        tile = tl.dot(x, tl.trans(w), out_dtype=tl.float16)
+        acc += tile.to(tl.float32)
+
+    tl.store(
+        Out_ptr + offs_m[:, None] * stride_om + offs_n[None, :] * stride_on,
+        acc.to(tl.bfloat16),
+        mask=mask_m[:, None] & mask_n[None, :],
+    )
 
 
 def int4w_bf16a_gemm(
     x: torch.Tensor,
     w_packed: torch.Tensor,
     w_scale: torch.Tensor,
+    *,
+    fp16_accum: bool | None = None,
 ) -> torch.Tensor:
     """W4A16 group-128 GEMM/GEMV for packed uint8 [N, K // 2] + scales [N, K // 128]."""
     orig = x.shape
@@ -645,8 +781,24 @@ def int4w_bf16a_gemm(
                 SPLIT_K=split_k, BLOCK_N=256, num_warps=4,
             )
     else:
-        w_bf16 = _unpack_int4_g128_scratch(w_packed, w_scale)
-        out = torch.nn.functional.linear(x2d, w_bf16)
+        use_fp16 = _is_sm86_device(x.device) if fp16_accum is None else fp16_accum
+        if use_fp16:
+            w_fp16 = _unpack_int4_g128_scratch(w_packed, w_scale, out_dtype=torch.float16)
+            out = torch.empty((m, n), dtype=torch.bfloat16, device=x.device)
+            bm, bn, bk = 64, 128, 64
+            grid = (triton.cdiv(m, bm) * triton.cdiv(n, bn),)
+            _fp16w_bf16a_fp16acc_gemm_kernel[grid](
+                x2d, w_fp16, out,
+                m, n, k,
+                x2d.stride(0), x2d.stride(1),
+                w_fp16.stride(0), w_fp16.stride(1),
+                out.stride(0), out.stride(1),
+                BLOCK_M=bm, BLOCK_N=bn, BLOCK_K=bk, GROUP_M=8,
+                num_stages=3, num_warps=4,
+            )
+        else:
+            w_bf16 = _unpack_int4_g128_scratch(w_packed, w_scale)
+            out = torch.nn.functional.linear(x2d, w_bf16)
 
     return out.reshape(*orig[:-1], n)
 
