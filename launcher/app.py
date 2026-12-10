@@ -581,6 +581,7 @@ class LumineManager:
         history_rounds = int(opts.get("reasoning_history_rounds", 6))
         reasoning_temp = float(opts.get("reasoning_temperature", 0.7))
         disable_reasoning_draft = bool(opts.get("disable_reasoning_draft", False))
+        fast_w8a8_prefill = bool(opts.get("fast_w8a8_prefill", False))
         pinned_embed_offload = bool(opts.get("pinned_embed_offload", True))
         kv_cache_dtype = str(opts.get("kv_cache_dtype") or "bf16").strip()
         idle_reset = int(opts.get("idle_reset_secs", 3600))
@@ -613,17 +614,19 @@ class LumineManager:
             "REASONING_TEMPERATURE": str(reasoning_temp),
             "KV_CACHE_DTYPE": kv_cache_dtype,
             "PINNED_EMBED_OFFLOAD": "1" if pinned_embed_offload else "0",
+            "AMPERE_FAST_W8A8_PREFILL": "1" if fast_w8a8_prefill else "0",
             "TRITON_CACHE_DIR": str(triton_cache),
             "XDG_CACHE_HOME": str(xdg_cache),
             "PYTHONUNBUFFERED": "1",
         })
         if disable_reasoning_draft:
             env["REASONING_DRAFT_VOCAB"] = "0"
+        w8a8_note = ", FAST_W8A8_PREFILL=1" if fast_w8a8_prefill else ""
         return self.server_proc.start(
             cmd,
             cwd=SERVER_DIR,
             env=env,
-            display_cmd=f"python -m sash.server --port {port} --idle-reset-secs {idle_reset} ({mode}, MODEL_PATH={model_path_raw})",
+            display_cmd=f"python -m sash.server --port {port} --idle-reset-secs {idle_reset} ({mode}, MODEL_PATH={model_path_raw}{w8a8_note})",
         )
 
     def stop_server(self) -> tuple[bool, str]:

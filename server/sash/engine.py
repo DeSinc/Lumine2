@@ -71,6 +71,7 @@ from sash.kernels.ampere_quant import (
     int4w_bf16a_gemm,
     int8_linear_w8a8,
     int8w_bf16a_gemm,
+    is_fast_w8a8_prefill_enabled,
     quantize_int4_g128_gptq,
     quantize_int8_per_channel,
     vit_blocks_forward_int8,
@@ -1972,7 +1973,8 @@ class GraphExecutor:
         if getattr(self.w, "use_ampere_quant", False):
             ab = getattr(self.w, "ampere_quant_backend", "int8")
             mlp_tag = " + w4a16_mlp" if ab == "w4a16" else ""
-            fp8_gemm = f"ampere_{ab} (w8a16_triton_prefill{mlp_tag} / decode: int8w_bf16a_triton{mlp_tag})"
+            prefill_tag = "w8a8_int_mm_prefill" if is_fast_w8a8_prefill_enabled() else "w8a16_triton_prefill"
+            fp8_gemm = f"ampere_{ab} ({prefill_tag}{mlp_tag} / decode: int8w_bf16a_triton{mlp_tag})"
         elif not _SUPPORTS_FP8_MM:
             fp8_gemm = f"unfused_dequant (no hardware FP8 MMA) / decode: {decode_gemm}"
         elif _use_tens_f32_fp8(128, 4096, 4096):

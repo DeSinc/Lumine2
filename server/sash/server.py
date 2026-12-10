@@ -76,6 +76,7 @@ from sash.vision_preprocess import (
     preprocess_image,
 )
 from sash.kernels import triton_jit_guard
+from sash.kernels.ampere_quant import is_fast_w8a8_prefill_enabled
 triton_jit_guard.install_hooks()
 
 try:
@@ -2371,6 +2372,7 @@ async def health():
             "tp2_nv12_p2p": bool(getattr(_executor, "tp_ctx", None) is not None),
             "kv_backend": getattr(getattr(_executor, "kv_backend", None), "kind", "paged_fp8"),
             "ampere_quant_backend": getattr(_ex_w, "ampere_quant_backend", "off"),
+            "ampere_fast_w8a8_prefill": bool(getattr(_ex_w, "use_ampere_quant", False)) and is_fast_w8a8_prefill_enabled(),
             "decode_nsplit": getattr(getattr(_executor, "arch", None), "decode_nsplit", getattr(engine, "FUSED_DECODE_NSPLIT", 32)),
             "unified_decode_graph": bool(getattr(_executor, "_use_unified_step_graph", False)),
             "fused_fp8_decode": bool(getattr(getattr(_executor, "arch", None), "fused_fp8_decode", False)),
@@ -2550,6 +2552,7 @@ def main():
         "tp2_nv12_p2p": bool(getattr(_executor, "tp_ctx", None) is not None),
         "kv_backend": getattr(getattr(_executor, "kv_backend", None), "kind", "paged_fp8"),
         "ampere_quant_backend": getattr(getattr(_executor, "w", None), "ampere_quant_backend", "off"),
+        "ampere_fast_w8a8_prefill": bool(getattr(getattr(_executor, "w", None), "use_ampere_quant", False)) and is_fast_w8a8_prefill_enabled(),
         "decode_nsplit": getattr(getattr(_executor, "arch", None), "decode_nsplit", engine.FUSED_DECODE_NSPLIT),
         "fused_decode_nsplit": engine.FUSED_DECODE_NSPLIT,
         "sm90_kv_dtype": getattr(_executor, "_sm90_kv_dtype", "paged_fp8"),

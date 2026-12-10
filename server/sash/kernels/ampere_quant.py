@@ -11,6 +11,8 @@ RTX 3090, RTX 3080 Ti) without FP8 hardware support:
 """
 from __future__ import annotations
 
+import os
+
 import torch
 import triton
 import triton.language as tl
@@ -352,6 +354,107 @@ def _int8w_fp16acc_prefill_kernel(
     )
 
 
+def is_fast_w8a8_prefill_enabled() -> bool:
+    """True when opt-in AMPERE_FAST_W8A8_PREFILL=1 is set (fork-only speed/accuracy toggle)."""
+    return os.environ.get("AMPERE_FAST_W8A8_PREFILL", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+@triton.jit
+def _int8_quant_act_row_kernel(
+    X_ptr, Q_ptr, S_ptr,
+    stride_x, stride_q,
+    D: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0)
+    xp = X_ptr + row * stride_x
+    qp = Q_ptr + row * stride_q
+
+    amax = 0.0
+    for off in range(0, D, BLOCK):
+        cols = off + tl.arange(0, BLOCK)
+        mask = cols < D
+        x = tl.load(xp + cols, mask=mask, other=0.0).to(tl.float32)
+        amax = tl.maximum(amax, tl.max(tl.abs(x), axis=0))
+
+    amax = tl.maximum(amax, 1e-12)
+    scale = amax / 127.0
+    inv_scale = 127.0 / amax
+    tl.store(S_ptr + row, scale)
+
+    for off in range(0, D, BLOCK):
+        cols = off + tl.arange(0, BLOCK)
+        mask = cols < D
+        x = tl.load(xp + cols, mask=mask, other=0.0).to(tl.float32)
+        v = x * inv_scale
+        r = tl.where(v >= 0.0, tl.floor(v + 0.5), tl.ceil(v - 0.5))
+        q = tl.clamp(r, -127.0, 127.0).to(tl.int8)
+        tl.store(qp + cols, q, mask=mask)
+
+
+def int8_quant_act_row(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Per-row dynamic symmetric INT8 activation quantization -> (q_int8 [M, K], scale [M, 1])."""
+    orig = x.shape
+    x2d = x.reshape(-1, orig[-1])
+    rows, D = x2d.shape
+    q = torch.empty((rows, D), dtype=torch.int8, device=x.device)
+    s = torch.empty((rows, 1), dtype=torch.float32, device=x.device)
+    BLOCK = min(1024, triton.next_power_of_2(D))
+    _int8_quant_act_row_kernel[(rows,)](
+        x2d, q, s,
+        x2d.stride(0), q.stride(0),
+        D=D, BLOCK=BLOCK,
+        num_warps=max(1, min(8, BLOCK // 128)),
+    )
+    return q.reshape(*orig[:-1], D), s
+
+
+@triton.jit
+def _int8_rescale_epilogue_kernel(
+    I32_ptr, SA_ptr, SW_ptr, BIAS_ptr, OUT_ptr,
+    M, N,
+    stride_i, stride_o,
+    HAS_BIAS: tl.constexpr,
+    BLOCK_N: tl.constexpr,
+):
+    row = tl.program_id(0)
+    pid_n = tl.program_id(1)
+    cols = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+    mask = cols < N
+    sa = tl.load(SA_ptr + row)
+    sw = tl.load(SW_ptr + cols, mask=mask, other=1.0)
+    val = tl.load(I32_ptr + row * stride_i + cols, mask=mask, other=0).to(tl.float32)
+    out = val * (sa * sw)
+    if HAS_BIAS:
+        out += tl.load(BIAS_ptr + cols, mask=mask, other=0.0).to(tl.float32)
+    tl.store(OUT_ptr + row * stride_o + cols, out.to(tl.bfloat16), mask=mask)
+
+
+def int8_rescale_epilogue(
+    out_i32: torch.Tensor,
+    scale_a: torch.Tensor,
+    scale_w: torch.Tensor,
+    bias: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Rescale INT32 gemm output by per-row activation scale and per-channel weight scale -> BF16."""
+    m, n = out_i32.shape
+    out = torch.empty((m, n), dtype=torch.bfloat16, device=out_i32.device)
+    sw = scale_w.reshape(-1)
+    sa = scale_a.reshape(-1)
+    has_bias = bias is not None
+    b_ptr = bias if has_bias else out
+    BLOCK_N = 256
+    _int8_rescale_epilogue_kernel[(m, triton.cdiv(n, BLOCK_N))](
+        out_i32, sa, sw, b_ptr, out,
+        m, n,
+        out_i32.stride(0), out.stride(0),
+        HAS_BIAS=has_bias,
+        BLOCK_N=BLOCK_N,
+        num_warps=4,
+    )
+    return out
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # § 3  Ampere INT8 Decode GEMV / GEMM (M <= 16, CUDA-graph safe)
 # ══════════════════════════════════════════════════════════════════════════════
@@ -485,11 +588,14 @@ def int8_linear_w8a8(
     bias: torch.Tensor | None = None,
     *,
     fp16_accum: bool | None = None,
+    fast_w8a8: bool | None = None,
 ) -> torch.Tensor:
     """Ampere INT8 linear dispatch: W8A16 fused Triton prefill (M >= 17) + W8A16 decode (M <= 16).
 
     On GeForce SM86, uses segmented FP16-accum (K=64 promoted to FP32) for 2x Tensor Core
     throughput while preserving BF16 activations (zero outlier drift, zero scratch VRAM).
+    When ``fast_w8a8`` is True (or ``AMPERE_FAST_W8A8_PREFILL=1``), uses per-row W8A8
+    ``torch._int_mm`` prefill for M >= 17 when K and N are multiples of 8 (fork A/B toggle).
     Function name is preserved for API compatibility.
     """
     orig = x.shape
@@ -500,6 +606,12 @@ def int8_linear_w8a8(
         assert w_int8.dtype == torch.int8 and w_int8.is_contiguous() and w_int8.shape[1] == k
         x2d = x.reshape(m, k).contiguous()
         ws = w_scale.reshape(-1)
+        use_w8a8 = is_fast_w8a8_prefill_enabled() if fast_w8a8 is None else fast_w8a8
+        if use_w8a8 and (k % 8 == 0) and (n % 8 == 0):
+            x_q, sa = int8_quant_act_row(x2d)
+            out_i32 = torch._int_mm(x_q, w_int8.t())
+            out = int8_rescale_epilogue(out_i32, sa, ws, bias=bias)
+            return out.reshape(*orig[:-1], n)
         out = torch.empty((m, n), dtype=torch.bfloat16, device=x.device)
         has_bias = bias is not None
         b_ptr = bias.reshape(-1) if has_bias else out

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
 import time
 import unittest
@@ -20,6 +21,7 @@ from sash.kernels.ampere_quant import (
     int4w_bf16a_gemm,
     int8_linear_w8a8,
     int8w_bf16a_gemm,
+    is_fast_w8a8_prefill_enabled,
     pack_int4_g128,
     quantize_int4_g128_gptq,
     quantize_int8_embedding,
@@ -147,6 +149,47 @@ class AmpereKernelTests(unittest.TestCase):
         g.replay()
         torch.cuda.synchronize()
         torch.testing.assert_close(out_g, int8_linear_w8a8(x_g, wq, ws, bias=b_g), rtol=0, atol=0)
+
+    def test_int8_fast_w8a8_opt_in_prefill(self):
+        prev = os.environ.pop("AMPERE_FAST_W8A8_PREFILL", None)
+        try:
+            self.assertFalse(is_fast_w8a8_prefill_enabled())
+            torch.manual_seed(11)
+            n, k = 1024, 1024
+            w = torch.randn(n, k, device="cuda", dtype=torch.bfloat16) * 0.05
+            wq, ws = quantize_int8_per_channel(w)
+            w_ref = (wq.float() * ws.unsqueeze(1)).to(torch.bfloat16)
+            x = torch.randn(1, 64, k, device="cuda", dtype=torch.bfloat16)
+            b = torch.randn(n, device="cuda", dtype=torch.bfloat16) * 0.1
+
+            out_nobias = int8_linear_w8a8(x, wq, ws, fast_w8a8=True)
+            ref_nobias = F.linear(x, w_ref)
+            cos_nb = F.cosine_similarity(out_nobias.float().flatten(), ref_nobias.float().flatten(), dim=0).item()
+            self.assertGreater(cos_nb, 0.999)
+
+            os.environ["AMPERE_FAST_W8A8_PREFILL"] = "1"
+            self.assertTrue(is_fast_w8a8_prefill_enabled())
+            out_env = int8_linear_w8a8(x, wq, ws, bias=b)
+            ref_bias = F.linear(x, w_ref, b)
+            cos_b = F.cosine_similarity(out_env.float().flatten(), ref_bias.float().flatten(), dim=0).item()
+            self.assertGreater(cos_b, 0.999)
+
+            # CUDA graph capture compatibility (matches ViT CUDA graph usage)
+            for _ in range(2):
+                _ = int8_linear_w8a8(x, wq, ws, bias=b)
+            torch.cuda.synchronize()
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g):
+                out_g = int8_linear_w8a8(x, wq, ws, bias=b)
+            x.normal_()
+            g.replay()
+            torch.cuda.synchronize()
+            torch.testing.assert_close(out_g, int8_linear_w8a8(x, wq, ws, bias=b), rtol=0, atol=0)
+        finally:
+            if prev is None:
+                os.environ.pop("AMPERE_FAST_W8A8_PREFILL", None)
+            else:
+                os.environ["AMPERE_FAST_W8A8_PREFILL"] = prev
 
     def test_pinned_int8_embedding_matches_gpu(self):
         torch.manual_seed(9)
