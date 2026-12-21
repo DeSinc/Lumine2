@@ -461,6 +461,8 @@ def _load_draft_head(w, lm_fp8_full=None, lm_s_full=None, tp_rank: int = 0, tp_s
     shortlist file is absent or disabled, so a checkout without one still runs.
     """
     w.draft_ids = None
+    w.draft_lm_fp8 = None
+    w.draft_lm_s = None
     w.reason_draft_ids = None
     w.reason_draft_lm_fp8 = None
     w.reason_draft_lm_s = None
@@ -1481,7 +1483,7 @@ def _mtp_body(h, ex, cos, sin):
         tp_ctx.allreduce_bf16_(mtp_down, channel="mtp")
     act = fused_add_gemma_rms_norm(h, mtp_down, w.mtp.norm)
     lm_w = w.lm_q8 if ampere else w.lm_fp8
-    draft_w = w.draft_lm_q8 if ampere else w.draft_lm_fp8
+    draft_w = getattr(w, "draft_lm_q8", None) if ampere else getattr(w, "draft_lm_fp8", None)
     reason_w = getattr(w, "reason_draft_lm_q8", None) if ampere else getattr(w, "reason_draft_lm_fp8", None)
     if PHASE_ADAPTIVE_DRAFT:
         from sash.kernels.phase_draft_head import phase_adaptive_draft_head

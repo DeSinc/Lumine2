@@ -1,9 +1,11 @@
 """Unit tests, CUDA-graph checks, and RTX 3080 Ti benchmark for Ampere INT8 + GPTQ W4A16 kernels."""
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import sys
 import time
+from types import SimpleNamespace
 import unittest
 
 if __package__ in (None, ""):
@@ -46,6 +48,76 @@ class AmpereArchTests(unittest.TestCase):
         self.assertFalse(prof.vit_fp8_opt)
         backend = make_kv_backend(prof, q_heads=16, kv_heads=4, head_dim=256, dtype=torch.bfloat16)
         self.assertIsInstance(backend, ContigBF16Backend)
+
+    def test_draft_head_disabled_no_attribute_error(self):
+        from sash import config as sash_config
+
+        engine_path = Path(__file__).resolve().parents[1] / "sash" / "engine.py"
+        tree = ast.parse(engine_path.read_text(encoding="utf-8"))
+        funcs = [
+            n for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name in ("_load_draft_head", "_mtp_body")
+        ]
+        self.assertEqual({f.name for f in funcs}, {"_load_draft_head", "_mtp_body"})
+
+        # 1) _load_draft_head must initialize draft_lm_fp8 / draft_lm_s to None on early return.
+        for draft_path in ("0", "nonexistent_draft_vocab.json"):
+            ns = {
+                "Path": Path,
+                "config": sash_config,
+                "DRAFT_VOCAB_PATH": draft_path,
+                "VOCAB": 128,
+            }
+            exec(compile(ast.Module(body=[funcs[0]], type_ignores=[]), "engine.py", "exec"), ns)
+            w = SimpleNamespace(lm_fp8=None, lm_s=None)
+            ns["_load_draft_head"](w, lm_fp8_full=torch.zeros(4, 4), lm_s_full=torch.ones(1, 4))
+            self.assertIsNone(w.draft_ids)
+            self.assertIsNone(w.draft_lm_fp8)
+            self.assertIsNone(w.draft_lm_s)
+            # Ampere load path copies w.draft_lm_fp8 -> w.draft_lm_q8 unconditionally.
+            w.draft_lm_q8 = w.draft_lm_fp8
+            self.assertIsNone(w.draft_lm_q8)
+
+        # 2) _mtp_body must not raise AttributeError when draft_lm_fp8 / draft_lm_q8 are absent.
+        for use_ampere in (True, False):
+            called = {}
+            def _fake_gemm(tag):
+                def _fn(x, weight, scale):
+                    called["last"] = (tag, weight)
+                    if weight == "gateup":
+                        return torch.cat([x, x], dim=-1)
+                    return x
+                return _fn
+
+            ns = {
+                "PHASE_ADAPTIVE_DRAFT": False,
+                "gemma_rms_norm": lambda h, _: h,
+                "_mtp_attn": lambda h, ex, cos, sin: h,
+                "fused_add_gemma_rms_norm": lambda h, a, _: h + a,
+                "fused_silu_mul_bf16": lambda g, u: g * u,
+                "int8w_bf16a_gemm": _fake_gemm("int8"),
+                "fp8w_bf16a_gemm": _fake_gemm("fp8"),
+            }
+            exec(compile(ast.Module(body=[funcs[1]], type_ignores=[]), "engine.py", "exec"), ns)
+            mtp = SimpleNamespace(
+                norm1=None, norm2=None, norm=None,
+                gateup_q8="gateup", gateup_s8=None, down_q8="down", down_s8=None,
+                gateup_fp8="gateup", gateup_s=None, down_fp8="down", down_s=None,
+            )
+            w = SimpleNamespace(
+                use_ampere_quant=use_ampere,
+                mtp=mtp,
+                lm_q8="lm_q8",
+                lm_fp8="lm_fp8",
+                lm_s="lm_s",
+                draft_ids=None,
+            )
+            ex = SimpleNamespace(w=w, tp_ctx=None)
+            h = torch.ones(1, 1, 4)
+            act, logits = ns["_mtp_body"](h, ex, None, None)
+            self.assertEqual(act.shape, h.shape)
+            self.assertEqual(logits.shape, h.shape)
+            self.assertEqual(called["last"], ("int8", "lm_q8") if use_ampere else ("fp8", "lm_fp8"))
 
 
 @unittest.skipUnless(HAS_CUDA, "CUDA required for Ampere Triton/cuBLAS tests")
